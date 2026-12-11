@@ -28,25 +28,15 @@ Automatically replies to all Direct Messages (1000+ backlog & real-time incoming
    git clone https://github.com/ryomotik/rave-auto-reply.git
    cd rave-auto-reply
    ```
-2. Edit `config.json` and set your `replyText`:
-   ```json
-   {
-     "replyText": "Отвечаю только в Telegram: @ryomotik",
-     "mode": "all",
-     "replyOncePerUser": true,
-     "markAsRead": true,
-     "delayMinMs": 3000,
-     "delayMaxMs": 6000,
-     "dryRun": false
-   }
-   ```
-3. Double-click **`Rave_AutoReply.bat`** (or run `node auto_reply.js`).
+2. Double-click **`Rave_AutoReply.bat`** (or run `node auto_reply.js`).
+   - On the **first launch**, an interactive setup wizard will ask for your custom auto-reply text, target mode (`all` or `unseen`), and auto-read option, and save them automatically to `config.json`.
    - To test without sending real messages, run: `node auto_reply.js --dry-run`
 
 ### Console Hotkeys
 | Key | Action |
 |---|---|
 | `p` | Pause / Resume |
+| `c` | Change auto-reply text on the fly |
 | `t` | Toggle Dry-Run (test) / Live mode |
 | `r` | Reload `config.json` on the fly |
 | `q` | Save progress and exit |
@@ -85,14 +75,15 @@ Automatically replies to all Direct Messages (1000+ backlog & real-time incoming
    git clone https://github.com/ryomotik/rave-auto-reply.git
    cd rave-auto-reply
    ```
-2. Открой `config.json` и укажи свой текст в `replyText`.
-3. Запусти **`Rave_AutoReply.bat`** двойным кликом (или `node auto_reply.js`).
+2. Запусти **`Rave_AutoReply.bat`** двойным кликом (или `node auto_reply.js`).
+   - При **первом запуске** откроется мастер настройки: можно сразу ввести свой текст автоответа, выбрать режим (все чаты или только непрочитанные) и авто-прочтение — всё сохранится в `config.json`.
    - Для безопасного теста без отправки сообщений: `node auto_reply.js --dry-run`
 
 ### Управление в консоли
 | Клавиша | Действие |
 |---|---|
 | `p` | Пауза / Продолжить |
+| `c` | Изменить текст автоответа прямо в консоли |
 | `t` | Переключить тестовый режим (`dryRun`) / боевой |
 | `r` | Перечитать `config.json` без перезапуска |
 | `q` | Сохранить прогресс и выйти |

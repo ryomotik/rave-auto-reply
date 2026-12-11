@@ -27,8 +27,10 @@ if (cliDryRun) config.dryRun = true;
 
 let state = loadState();
 let paused = false;
+let isPrompting = false;
 let running = true;
 let ws = null;
+let rl = null;
 let msgIdCounter = 1;
 const pendingEval = new Map();
 
@@ -47,6 +49,8 @@ const stats = {
 
 function loadConfig() {
     const defaults = {
+        _author: 'Telegram: @ryomotik (https://t.me/ryomotik)',
+        configured: false,
         replyText: 'Отвечаю только в Telegram: @ryomotik',
         mode: 'all', // 'all' | 'unseen'
         replyOncePerUser: true, // true = reply once per chat; false = reply to every new message
@@ -68,6 +72,59 @@ function loadConfig() {
         log(`Ошибка чтения config.json: ${e.message}`);
     }
     return defaults;
+}
+
+function saveConfig() {
+    try {
+        fs.writeFileSync(CONFIG_PATH, JSON.stringify(config, null, 2), 'utf-8');
+    } catch (e) {
+        log(`Ошибка сохранения config.json: ${e.message}`);
+    }
+}
+
+function askQuestion(question) {
+    return new Promise((resolve) => {
+        rl.question(question, (answer) => resolve(answer.trim()));
+    });
+}
+
+async function runFirstTimeSetup() {
+    if (cliOnce) return;
+    if (fs.existsSync(CONFIG_PATH) && config.configured === true) return;
+
+    isPrompting = true;
+    process.stdout.write('\x1b[2J\x1b[0;0H');
+    console.log('\x1b[36m╔══════════════════════════════════════════════════════════════════════════════╗\x1b[0m');
+    console.log('\x1b[36m║        \x1b[1m\x1b[37mRAVE DM AUTO-RESPONDER — ПЕРВЫЙ ЗАПУСК / FIRST-RUN SETUP\x1b[0m\x1b[36m             ║\x1b[0m');
+    console.log('\x1b[36m║                    \x1b[90mby @ryomotik  •  https://t.me/ryomotik\x1b[0m\x1b[36m                    ║\x1b[0m');
+    console.log('\x1b[36m╚══════════════════════════════════════════════════════════════════════════════╝\x1b[0m\n');
+
+    const textAns = await askQuestion(
+        `  \x1b[33m1)\x1b[0m Введи свой текст автоответа / Enter your auto-reply text\n` +
+        `     (Enter = "${config.replyText}"): `
+    );
+    if (textAns) {
+        config.replyText = textAns;
+    }
+
+    const modeAns = await askQuestion(
+        `\n  \x1b[33m2)\x1b[0m Какие чаты разбирать? / Which chats to reply to?\n` +
+        `     [1] Все чаты (старые + новые) / All chats (default)\n` +
+        `     [2] Только непрочитанные / Unseen only\n` +
+        `     Выбор (1/2): `
+    );
+    config.mode = modeAns === '2' ? 'unseen' : 'all';
+
+    const readAns = await askQuestion(
+        `\n  \x1b[33m3)\x1b[0m Помечать чаты прочитанными? / Mark replied chats as read? (y/n, Enter = y): `
+    );
+    config.markAsRead = !(readAns.toLowerCase() === 'n' || readAns.toLowerCase() === 'н');
+
+    config.configured = true;
+    saveConfig();
+    console.log(`\n  \x1b[32m[✓] Настройки сохранены в config.json! Запускаю автоответчик...\x1b[0m`);
+    await sleep(1200);
+    isPrompting = false;
 }
 
 function loadState() {
@@ -509,7 +566,7 @@ async function sendReplyToThread(threadId, text, lastMsgId, markAsRead) {
 }
 
 function renderUI() {
-    if (cliOnce) return;
+    if (cliOnce || isPrompting) return;
     process.stdout.write('\x1b[2J\x1b[0;0H');
     const modeLabel = config.mode === 'unseen' ? 'Только непрочитанные' : 'ВСЕ чаты (старые + новые)';
     const dryLabel = config.dryRun ? '\x1b[33mТЕСТ (без отправки)\x1b[0m' : '\x1b[32mБОЕВОЙ (отправляет)\x1b[0m';
@@ -537,18 +594,30 @@ function renderUI() {
         console.log('   ' + l);
     }
     console.log('\x1b[90m──────────────────────────────────────────────────────────────────────────────\x1b[0m');
-    console.log(`  Команды: \x1b[32mp\x1b[0m — пауза | \x1b[32mt\x1b[0m — тест/боевой | \x1b[32mr\x1b[0m — reload config | \x1b[32mq\x1b[0m — выход   \x1b[90m[${AUTHOR_TAG}]\x1b[0m`);
+    console.log(`  Команды: \x1b[32mp\x1b[0m пауза | \x1b[32mc\x1b[0m текст | \x1b[32mt\x1b[0m тест/боевой | \x1b[32mr\x1b[0m reload | \x1b[32mq\x1b[0m выход  \x1b[90m[${AUTHOR_TAG}]\x1b[0m`);
     process.stdout.write('\x1b[33m> \x1b[0m');
 }
 
 function setupConsole() {
     if (cliOnce) return;
-    const rl = readline.createInterface({ input: process.stdin, output: process.stdout });
-    rl.on('line', (line) => {
+    rl = readline.createInterface({ input: process.stdin, output: process.stdout });
+    rl.on('line', async (line) => {
+        if (isPrompting) return;
         const cmd = line.trim().toLowerCase();
         if (cmd === 'p' || cmd === 'з') {
             paused = !paused;
             log(paused ? 'Поставлено на паузу пользователем.' : 'Возобновлено пользователем.');
+            renderUI();
+        } else if (cmd === 'c' || cmd === 'с') {
+            isPrompting = true;
+            const newText = await askQuestion('\nВведи новый текст автоответа (Enter = отмена): ');
+            if (newText) {
+                config.replyText = newText;
+                config.configured = true;
+                saveConfig();
+                log(`Текст ответа обновлён: "${config.replyText}"`);
+            }
+            isPrompting = false;
             renderUI();
         } else if (cmd === 't' || cmd === 'е') {
             config.dryRun = !config.dryRun;
@@ -573,6 +642,7 @@ function setupConsole() {
 
 async function mainLoop() {
     setupConsole();
+    await runFirstTimeSetup();
     renderUI();
 
     while (running) {

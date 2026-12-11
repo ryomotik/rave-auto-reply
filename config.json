@@ -1,5 +1,6 @@
 {
   "_author": "Telegram: @ryomotik (https://t.me/ryomotik)",
+  "configured": false,
   "replyText": "Отвечаю только в Telegram: @ryomotik",
   "mode": "all",
   "replyOncePerUser": true,
