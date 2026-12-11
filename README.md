@@ -1,12 +1,13 @@
-# Rave DM Auto-Responder
+# Rave DM Auto-Responder & Liked Auto-Player
 
-[![VirusTotal auto_reply.js](https://img.shields.io/badge/VirusTotal%20auto__reply.js-0%2F59%20Clean-brightgreen?logo=virustotal)](https://www.virustotal.com/gui/file/4ba462a582c4fdad3085203cb636dfd4870ab44bff881eae573b285181d55826)
 [![VirusTotal Rave_AutoReply.bat](https://img.shields.io/badge/VirusTotal%20Rave__AutoReply.bat-0%2F61%20Clean-brightgreen?logo=virustotal)](https://www.virustotal.com/gui/file/afb9bf5836866aa4dfdc4a04ef292fef9c7252c3055bf1a483e186be01601e35)
 [![Telegram](https://img.shields.io/badge/Telegram-%40ryomotik-26A5E4?logo=telegram)](https://t.me/ryomotik)
 
 > **Author / Автор:** Telegram **[@ryomotik](https://t.me/ryomotik)** | GitHub **[@ryomotik](https://github.com/ryomotik)**
 
-Automatically replies to all Direct Messages (1000+ backlog & real-time incoming DMs) in **Rave Desktop** on Windows, marks replied chats as **read/opened**, and runs cleanly in the background without stealing mouse or keyboard focus.
+A zero-dependency toolkit for **Rave Desktop** on Windows:
+1. **Rave DM Auto-Responder (`auto_reply.js`)** — automatically replies to all Direct Messages (1000+ backlog & real-time incoming DMs), marks replied chats as **read/opened**, and runs cleanly in the background.
+2. **Rave Liked Auto-Player (`liked_player.js`)** — automatically fetches all your **Liked videos** directly from your Rave account, opens a **PUBLIC** room, and plays them in an endless loop (works alongside the DM Auto-Responder on the same debug port `9229`).
 
 [English](#-english) | [Русский](#-русский)
 
@@ -14,29 +15,13 @@ Automatically replies to all Direct Messages (1000+ backlog & real-time incoming
 
 ## 🇬🇧 English
 
-### Features
+### 1. Rave DM Auto-Responder (`Rave_AutoReply.bat`)
 - **Full Backlog + Real-Time Monitoring:** Processes all existing DM conversations (newest first) and continuously picks up new incoming messages.
-- **Auto-Mark as Read:** Sends native Rave read receipts (`sendBulkReadReceipts`) so every replied chat is marked as opened/read across desktop and mobile.
-- **Zero UI Hijacking:** Connects directly to Rave Desktop's Electron DM window via Chrome DevTools Protocol (CDP) — works even when Rave is minimized.
-- **Anti-Spam Protection:** Randomized human-like delay (`3–6s`), automatic error backoff (`30s`), and persistent state (`replied_state.json`) so you never double-reply to the same chat.
-- **Live Console Dashboard:** Real-time stats, hotkeys for pause/resume, dry-run testing mode, and live config reload.
-- **Zero Dependencies:** Pure Node.js (v18+ / v20+ / v24+ with built-in `fetch` and `WebSocket`).
+- **Auto-Mark as Read:** Sends native Rave read receipts (`sendBulkReadReceipts`) so every replied chat is marked as opened/read across desktop and mobile (compatible with both Stable and Alpha builds).
+- **Interactive First-Run Wizard:** On first launch, prompts you to enter your custom auto-reply text, target mode (`all` or `unseen`), and auto-read setting.
+- **Anti-Spam Protection:** Randomized human-like delay (`3–6s`), automatic error backoff (`30s`), and persistent state (`replied_state.json`).
 
-### Requirements
-- **Windows** with [Rave Desktop](https://rave.io/) installed and logged in
-- **Node.js 22+** (built-in `WebSocket` and `fetch`)
-
-### Quick Start
-1. Clone or download this repository:
-   ```bash
-   git clone https://github.com/ryomotik/rave-auto-reply.git
-   cd rave-auto-reply
-   ```
-2. Double-click **`Rave_AutoReply.bat`** (or run `node auto_reply.js`).
-   - On the **first launch**, an interactive setup wizard will ask for your custom auto-reply text, target mode (`all` or `unseen`), and auto-read option, and save them automatically to `config.json`.
-   - To test without sending real messages, run: `node auto_reply.js --dry-run`
-
-### Console Hotkeys
+**Hotkeys (`auto_reply.js`):**
 | Key | Action |
 |---|---|
 | `p` | Pause / Resume |
@@ -45,53 +30,52 @@ Automatically replies to all Direct Messages (1000+ backlog & real-time incoming
 | `r` | Reload `config.json` on the fly |
 | `q` | Save progress and exit |
 
-### Configuration (`config.json`)
-| Option | Default | Description |
+### 2. Rave Liked Auto-Player (`Rave_LikedPlayer.bat`)
+- **Direct Rave Liked List:** Loads all your liked videos directly from your Rave account (up to 500+ items across pages) — no manual playlist files needed.
+- **Endless Loop & Public Room:** Automatically starts a room, switches privacy to **PUBLIC** so anyone can join, and plays each video to the end before switching to the next inside the same room.
+- **Runs Simultaneously:** Uses the same local CDP port (`9229`) as `auto_reply.js`, so both tools can run at the same time in one Rave window.
+
+**Hotkeys (`liked_player.js`):**
+| Key | Action |
+|---|---|
+| `n` / `b` | Next / Previous video |
+| `s` | Toggle Shuffle mode |
+| `p` | Pause / Resume auto-switching |
+| `r` | Reload Liked list from Rave |
+| `q` | Exit |
+
+### Requirements & Quick Start
+- **Windows** with [Rave Desktop](https://rave.io/) installed and logged in
+- **Node.js 22+** (built-in `WebSocket` and `fetch`, zero `npm install` needed)
+
+```bash
+git clone https://github.com/ryomotik/rave-auto-reply.git
+cd rave-auto-reply
+```
+- Double-click **`Rave_AutoReply.bat`** to start the DM auto-responder.
+- Double-click **`Rave_LikedPlayer.bat`** to start looping your Rave liked videos in a public room.
+
+### Security & SHA-256 Checksums
+All scripts are 100% open-source plain JavaScript / Batch:
+
+| File | SHA-256 | VirusTotal |
 |---|---|---|
-| `replyText` | `"Отвечаю только в Telegram: @ryomotik"` | Auto-reply message text |
-| `mode` | `"all"` | `"all"` = all chats where the other user sent the last message; `"unseen"` = unread chats only |
-| `replyOncePerUser` | `true` | `true` = reply once per chat; `false` = reply to every new incoming message |
-| `markAsRead` | `true` | Mark the chat as read/opened when replying |
-| `delayMinMs` / `delayMaxMs` | `3000` / `6000` | Random delay range between replies (ms) |
-| `debugPort` | `9229` | Local CDP port used to connect to Rave |
-| `profileDir` | `""` | Custom `--user-data-dir` path (leave empty for default profile) |
-| `dryRun` | `false` | `true` = simulate without sending real messages |
-
-### Security & VirusTotal Reports
-Both executable/script files are 100% open-source and verified clean on VirusTotal:
-
-| File | Detection | SHA-256 | Report |
-|---|---|---|---|
-| `auto_reply.js` | **0 / 59** (Clean) | `4ba462a582c4fdad3085203cb636dfd4870ab44bff881eae573b285181d55826` | [View on VirusTotal](https://www.virustotal.com/gui/file/4ba462a582c4fdad3085203cb636dfd4870ab44bff881eae573b285181d55826) |
-| `Rave_AutoReply.bat` | **0 / 61** (Clean) | `afb9bf5836866aa4dfdc4a04ef292fef9c7252c3055bf1a483e186be01601e35` | [View on VirusTotal](https://www.virustotal.com/gui/file/afb9bf5836866aa4dfdc4a04ef292fef9c7252c3055bf1a483e186be01601e35) |
+| `Rave_AutoReply.bat` | `afb9bf5836866aa4dfdc4a04ef292fef9c7252c3055bf1a483e186be01601e35` | [0 / 61 Clean](https://www.virustotal.com/gui/file/afb9bf5836866aa4dfdc4a04ef292fef9c7252c3055bf1a483e186be01601e35) |
+| `auto_reply.js` | `4e21039fc78a5acfd91bfff29e36de9ec5c57be0edadfc13ac4d6cefeb34736a` | [Check on VirusTotal](https://www.virustotal.com/gui/file/4e21039fc78a5acfd91bfff29e36de9ec5c57be0edadfc13ac4d6cefeb34736a) |
+| `liked_player.js` | `bf95802a325a20dd40050795a9bef61a59e0fcf5e7f403f670be4a7e84d56e06` | [Check on VirusTotal](https://www.virustotal.com/gui/file/bf95802a325a20dd40050795a9bef61a59e0fcf5e7f403f670be4a7e84d56e06) |
+| `Rave_LikedPlayer.bat` | `6155079ae45c0ba32570589f590d9557ba9c891ef9257bb4037e77ecb4970151` | [Check on VirusTotal](https://www.virustotal.com/gui/file/6155079ae45c0ba32570589f590d9557ba9c891ef9257bb4037e77ecb4970151) |
 
 ---
 
 ## 🇷🇺 Русский
 
-### Возможности
-- **Разбор всей истории (1000+ чатов) + новые входящие:** Отвечает на все существующие диалоги (сначала самые свежие) и каждые 5 секунд подхватывает новые сообщения.
-- **Авто-прочтение чатов:** Отправляет официальный статус «прочитано» в Rave — чаты сразу отмечаются открытыми и на ПК, и на телефоне.
-- **Работа в фоне:** Подключается напрямую к DM-окну Rave через Chrome DevTools Protocol (CDP) — не трогает мышку и клавиатуру, работает даже со свёрнутым Rave.
+### 1. Автоответчик ЛС (`Rave_AutoReply.bat`)
+- **Разбор всей истории (1000+ чатов) + новые входящие:** Отвечает на все диалоги (сначала самые свежие) и каждые 5 секунд подхватывает новые сообщения.
+- **Авто-прочтение чатов:** Отправляет официальный статус «прочитано» в Rave (работает и на обычной, и на Alpha-версии Rave).
+- **Мастер первого запуска:** При первом старте сам спросит твой текст автоответа, режим и авто-прочтение, и сохранит всё в `config.json`.
 - **Защита от спама и дублей:** Случайная задержка (`3–6` сек), пауза при ошибках (`30` сек) и сохранение прогресса в `replied_state.json`.
-- **Удобная консоль:** Живая статистика, пауза, тестовый режим и перезагрузка конфига на лету.
-- **Без лишних библиотек:** Чистый Node.js, ничего устанавливать через `npm` не нужно.
 
-### Требования
-- **Windows** с установленным и авторизованным [Rave Desktop](https://rave.io/)
-- **Node.js 22+** (встроенные `WebSocket` и `fetch`)
-
-### Быстрый запуск
-1. Скачай или склонируй репозиторий:
-   ```bash
-   git clone https://github.com/ryomotik/rave-auto-reply.git
-   cd rave-auto-reply
-   ```
-2. Запусти **`Rave_AutoReply.bat`** двойным кликом (или `node auto_reply.js`).
-   - При **первом запуске** откроется мастер настройки: можно сразу ввести свой текст автоответа, выбрать режим (все чаты или только непрочитанные) и авто-прочтение — всё сохранится в `config.json`.
-   - Для безопасного теста без отправки сообщений: `node auto_reply.js --dry-run`
-
-### Управление в консоли
+**Управление (`auto_reply.js`):**
 | Клавиша | Действие |
 |---|---|
 | `p` | Пауза / Продолжить |
@@ -100,13 +84,28 @@ Both executable/script files are 100% open-source and verified clean on VirusTot
 | `r` | Перечитать `config.json` без перезапуска |
 | `q` | Сохранить прогресс и выйти |
 
-### Безопасность и отчёты VirusTotal
-Оба файла полностью с открытым исходным кодом и проверены на VirusTotal:
+### 2. Автопроигрыватель лайкнутых видео (`Rave_LikedPlayer.bat`)
+- **Прямо из лайкнутых Rave:** Сам загружает все твои лайкнутые видео из аккаунта (до 500+ штук) — никаких ручных списков.
+- **Бесконечный повтор + Публичная комната:** Сам создаёт комнату, переводит её в режим **PUBLIC** (чтобы могли заходить другие) и доигрывает каждое видео до конца, переключая следующее прямо внутри комнаты.
+- **Совместная работа:** Подключается к тому же порту `9229`, что и автоответчик — можно запускать оба скрипта одновременно.
 
-| Файл | Результат | SHA-256 | Отчёт |
-|---|---|---|---|
-| `auto_reply.js` | **0 / 59** (Чисто) | `4ba462a582c4fdad3085203cb636dfd4870ab44bff881eae573b285181d55826` | [Открыть на VirusTotal](https://www.virustotal.com/gui/file/4ba462a582c4fdad3085203cb636dfd4870ab44bff881eae573b285181d55826) |
-| `Rave_AutoReply.bat` | **0 / 61** (Чисто) | `afb9bf5836866aa4dfdc4a04ef292fef9c7252c3055bf1a483e186be01601e35` | [Открыть на VirusTotal](https://www.virustotal.com/gui/file/afb9bf5836866aa4dfdc4a04ef292fef9c7252c3055bf1a483e186be01601e35) |
+**Управление (`liked_player.js`):**
+| Клавиша | Действие |
+|---|---|
+| `n` / `b` | Следующее / Предыдущее видео |
+| `s` | Вкл / выкл перемешивание (`shuffle`) |
+| `p` | Пауза / Продолжить автопереключение |
+| `r` | Обновить список лайкнутых из Rave |
+| `q` | Выход |
+
+### Быстрый запуск
+1. Убедись, что установлены [Rave Desktop](https://rave.io/) и **Node.js 22+**.
+2. Скачай репозиторий:
+   ```bash
+   git clone https://github.com/ryomotik/rave-auto-reply.git
+   cd rave-auto-reply
+   ```
+3. Запускай **`Rave_AutoReply.bat`** (автоответчик ЛС) и/или **`Rave_LikedPlayer.bat`** (лайкнутые видео по кругу).
 
 ---
 

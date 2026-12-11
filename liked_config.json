@@ -1,0 +1,11 @@
+{
+  "_author": "Telegram: @ryomotik (https://t.me/ryomotik)",
+  "shuffle": false,
+  "publicRoom": true,
+  "debugPort": 9229,
+  "maxPages": 10,
+  "pollIntervalMs": 3000,
+  "autoResume": true,
+  "minVideoPlaySec": 15,
+  "profileDir": ""
+}

@@ -341,7 +341,7 @@ async function initDmBridge() {
                                 sendFn = fn;
                                 sendKey = k;
                             }
-                            if (!markSeenFn && fn.length === 1 && (s.includes('seen-locally') || s.includes('sendBulkReadReceipts') || (s.includes('0x1f4') && s.includes('directMessages')))) {
+                            if (!markSeenFn && fn.length === 1 && (s.includes('seen-locally') || s.includes('sendBulkReadReceipts') || (s.includes('0x1f4') && s.includes('Promise')) || (k === 'o8' && s.includes('Promise')))) {
                                 markSeenFn = fn;
                                 markSeenKey = k;
                             }
