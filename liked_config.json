@@ -11,11 +11,9 @@
   "chatTimerEnabled": true,
   "chatIntervalSec": 240,
   "chatMessages": [
-    "Отвечаю только в тг @ryomotik 👋",
-    "Заходите в мой Telegram: @ryomotik"
+    "Привет всем! 👋"
   ],
   "welcomeEnabled": true,
-  "welcomeMessage": "Привет, {
-  "_author": "Telegram: @ryomotik (https://t.me/ryomotik)",name}! Мой тг: @ryomotik 👋",
+  "welcomeMessage": "Привет, {name}! Добро пожаловать 👋",
   "welcomeCooldownSec": 600
 }
