@@ -7,5 +7,15 @@
   "pollIntervalMs": 3000,
   "autoResume": true,
   "minVideoPlaySec": 15,
-  "profileDir": ""
+  "profileDir": "",
+  "chatTimerEnabled": true,
+  "chatIntervalSec": 240,
+  "chatMessages": [
+    "Отвечаю только в тг @ryomotik 👋",
+    "Заходите в мой Telegram: @ryomotik"
+  ],
+  "welcomeEnabled": true,
+  "welcomeMessage": "Привет, {
+  "_author": "Telegram: @ryomotik (https://t.me/ryomotik)",name}! Мой тг: @ryomotik 👋",
+  "welcomeCooldownSec": 600
 }

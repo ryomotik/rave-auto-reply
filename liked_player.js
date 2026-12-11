@@ -29,11 +29,18 @@ let paused = false;
 let running = true;
 let startedAt = 0;
 let lastSwitchAt = 0;
+let lastChatTimerAt = 0;
+let chatMsgIndex = 0;
+let knownRoomId = null;
+let knownUsers = new Set();
+const greetedAt = new Map();
 
 const state = {
     connected: false,
     meshId: null,
     privacyMode: null,
+    roomUsersCount: 0,
+    chatSentCount: 0,
     currentTime: 0,
     duration: 0,
     videoPaused: false,
@@ -50,7 +57,16 @@ function loadConfig() {
         pollIntervalMs: 3000,
         autoResume: true,
         minVideoPlaySec: 15,
-        profileDir: ''
+        profileDir: '',
+        chatTimerEnabled: true,
+        chatIntervalSec: 240,
+        chatMessages: [
+            'Отвечаю только в тг @ryomotik 👋',
+            'Заходите в мой Telegram: @ryomotik'
+        ],
+        welcomeEnabled: true,
+        welcomeMessage: 'Привет, {name}! Мой тг: @ryomotik 👋',
+        welcomeCooldownSec: 600
     };
     try {
         if (fs.existsSync(CONFIG_PATH)) {
@@ -396,9 +412,139 @@ async function ensurePublicRoom() {
     } catch (_) {}
 }
 
+async function sendRoomChatMessage(text) {
+    if (!text || cliDryRun) return false;
+    const safeText = JSON.stringify(String(text));
+    try {
+        const res = await evalInApp(`(async () => {
+            // Find mounted Mesh React component instance via Fiber
+            const rootEl = document.getElementById('root') || document.body?.firstElementChild;
+            if (!rootEl) return { ok: false, reason: 'no-root' };
+            const fk = Object.keys(rootEl).find(k => k.startsWith('__reactContainer') || k.startsWith('__reactFiber'));
+            if (!fk) return { ok: false, reason: 'no-fiber' };
+            const vis = new Set(), q = [rootEl[fk]];
+            let meshInst = null, steps = 0;
+            while (q.length && steps < 4000) {
+                steps++;
+                const f = q.shift();
+                if (!f || vis.has(f)) continue;
+                vis.add(f);
+                const sn = f.stateNode;
+                if (sn && typeof sn === 'object' && typeof sn.sendChatMessageToBackend === 'function') {
+                    meshInst = sn;
+                    break;
+                }
+                if (f.child) q.push(f.child);
+                if (f.sibling) q.push(f.sibling);
+            }
+            if (!meshInst) return { ok: false, reason: 'no-mesh-instance' };
+
+            // Find the submit-chat handler on Mesh instance (contains submitTextOnly)
+            let submitKey = null;
+            for (const k of Object.keys(meshInst)) {
+                const fn = meshInst[k];
+                if (typeof fn === 'function') {
+                    const src = Function.prototype.toString.call(fn);
+                    if (src.includes('submitTextOnly') || (src.includes('data-mention-id') && src.includes('sendChatMessageToBackend'))) {
+                        submitKey = k;
+                        break;
+                    }
+                }
+            }
+            if (submitKey) {
+                await meshInst[submitKey](${safeText});
+                return { ok: true, method: submitKey };
+            }
+            // Fallback: call sendChatMessageToBackend directly
+            await meshInst.sendChatMessageToBackend({ chatString: ${safeText}, finishedUpload: [], user_metas: [], links: [] });
+            return { ok: true, method: 'sendChatMessageToBackend' };
+        })()`, 10000);
+        if (res && res.ok) {
+            state.chatSentCount++;
+            return true;
+        }
+    } catch (_) {}
+    return false;
+}
+
+async function handleRoomChatFeatures() {
+    if (!state.meshId || cliDryRun) return;
+    const now = Date.now();
+
+    // 1. Check for newly joined users -> welcome them
+    if (config.welcomeEnabled && config.welcomeMessage) {
+        try {
+            const roomData = await evalInApp(`(() => {
+                const st = window.__raveLikedPlayer?.store?.getState();
+                if (!st) return null;
+                const meshId = st.mesh?.meshId || null;
+                const selfId = Number(st.users?.self || st.directMessages?.dmInitializedForUser || 0);
+                const rawList = Array.isArray(st.mesh?.userList) ? st.mesh.userList : [];
+                const cache = st.users?.cache || {};
+                const users = [];
+                for (const u of rawList) {
+                    const id = Number(typeof u === 'object' ? (u.id || u.userId) : u);
+                    if (!id) continue;
+                    const prof = cache[id] || (typeof u === 'object' ? u : {});
+                    const name = prof.displayName || prof.handle || prof.name || '';
+                    users.push({ id, name });
+                }
+                return { meshId, selfId, users };
+            })()`, 5000);
+
+            if (roomData && roomData.meshId) {
+                state.roomUsersCount = roomData.users.length;
+                if (knownRoomId !== roomData.meshId) {
+                    // First time seeing this room — seed existing users so we don't spam them
+                    knownRoomId = roomData.meshId;
+                    knownUsers = new Set(roomData.users.map(u => u.id));
+                } else {
+                    const currentIds = new Set(roomData.users.map(u => u.id));
+                    const cooldownMs = Math.max(60, Number(config.welcomeCooldownSec) || 600) * 1000;
+                    for (const u of roomData.users) {
+                        if (u.id === roomData.selfId) continue;
+                        if (!knownUsers.has(u.id)) {
+                            const lastGreet = greetedAt.get(u.id) || 0;
+                            if (now - lastGreet >= cooldownMs) {
+                                const msg = u.name
+                                    ? config.welcomeMessage.replace(/\{name\}/gi, u.name)
+                                    : config.welcomeMessage.replace(/,?\s*\{name\}/gi, '');
+                                const ok = await sendRoomChatMessage(msg);
+                                if (ok) {
+                                    greetedAt.set(u.id, now);
+                                    log(`[Чат] Поприветствовал: ${u.name || ('User_' + u.id)}`);
+                                }
+                            }
+                        }
+                    }
+                    knownUsers = currentIds;
+                }
+            }
+        } catch (_) {}
+    }
+
+    // 2. Timed periodic chat message
+    if (config.chatTimerEnabled && Array.isArray(config.chatMessages) && config.chatMessages.length > 0) {
+        const intervalMs = Math.max(30, Number(config.chatIntervalSec) || 240) * 1000;
+        if (lastChatTimerAt === 0) {
+            // Send first message 20s after room opens
+            lastChatTimerAt = now - intervalMs + 20000;
+        } else if (now - lastChatTimerAt >= intervalMs) {
+            const msg = config.chatMessages[chatMsgIndex % config.chatMessages.length];
+            chatMsgIndex++;
+            const ok = await sendRoomChatMessage(msg);
+            if (ok) {
+                lastChatTimerAt = now;
+                log(`[Чат по таймеру] ${msg.slice(0, 50)}`);
+            }
+        }
+    }
+}
+
 async function checkPlayback() {
     if (currentIndex === -1 || playlist.length === 0) return;
     await ensurePublicRoom();
+    await handleRoomChatFeatures();
     const item = playlist[currentIndex];
     const now = Date.now();
     const elapsedSec = Math.floor((now - startedAt) / 1000);
@@ -498,6 +644,7 @@ function renderUI() {
 
     console.log(`  Статус:     ${paused ? '\x1b[33mПАУЗА\x1b[0m' : '\x1b[32mИГРАЕТ ПО КРУГУ\x1b[0m'}   |   Shuffle: ${config.shuffle ? '\x1b[32mВкл\x1b[0m' : 'Выкл'}   |   Лайкнутых: \x1b[1m${playlist.length}\x1b[0m`);
     console.log(`  Комната:    ${state.meshId ? '\x1b[32m' + state.meshId + '\x1b[0m' : '\x1b[90m(откроется при старте видео)\x1b[0m'}   |   Доступ: ${state.privacyMode === 'PUBLIC' ? '\x1b[32mPUBLIC (для всех)\x1b[0m' : (state.privacyMode || (config.publicRoom ? 'Авто-PUBLIC' : 'По умолчанию'))}`);
+    console.log(`  Чат-бот:    Таймер: ${config.chatTimerEnabled ? `\x1b[32mкаждые ${config.chatIntervalSec}с\x1b[0m` : 'Выкл'}   |   Приветствие: ${config.welcomeEnabled ? '\x1b[32mВкл\x1b[0m' : 'Выкл'}   |   Отправлено в чат: \x1b[1m${state.chatSentCount}\x1b[0m`);
     console.log('\x1b[90m──────────────────────────────────────────────────────────────────────────────\x1b[0m');
     if (cur) {
         console.log(`  Сейчас [${currentIndex + 1}/${playlist.length}]: \x1b[35m${cur.title.slice(0, 62)}\x1b[0m`);
@@ -511,7 +658,7 @@ function renderUI() {
     console.log('\x1b[90m──────────────────────────────────────────────────────────────────────────────\x1b[0m');
     for (const l of state.logs) console.log('   ' + l);
     console.log('\x1b[90m──────────────────────────────────────────────────────────────────────────────\x1b[0m');
-    console.log('  Команды: \x1b[32mn\x1b[0m след. | \x1b[32mb\x1b[0m пред. | \x1b[32ms\x1b[0m shuffle | \x1b[32mp\x1b[0m пауза | \x1b[32mr\x1b[0m обновить список | \x1b[32mq\x1b[0m выход');
+    console.log('  Команды: \x1b[32mn\x1b[0m след. | \x1b[32mb\x1b[0m пред. | \x1b[32mm\x1b[0m написать в чат | \x1b[32ms\x1b[0m shuffle | \x1b[32mp\x1b[0m пауза | \x1b[32mr\x1b[0m reload | \x1b[32mq\x1b[0m выход');
     process.stdout.write('\x1b[33m> \x1b[0m');
 }
 
@@ -531,7 +678,14 @@ function setupConsole() {
             config.shuffle = !config.shuffle;
             if (config.shuffle) playlist = shuffleArray(playlist);
             log(`Shuffle: ${config.shuffle ? 'ВКЛ' : 'ВЫКЛ'}`);
+        } else if (cmd === 'm' || cmd === 'ь') {
+            const msg = Array.isArray(config.chatMessages) && config.chatMessages.length > 0
+                ? config.chatMessages[chatMsgIndex++ % config.chatMessages.length]
+                : 'Привет! @ryomotik';
+            const ok = await sendRoomChatMessage(msg);
+            log(ok ? `[Чат вручную] ${msg.slice(0, 50)}` : '[Чат] Комната ещё не открыта.');
         } else if (cmd === 'r' || cmd === 'к') {
+            config = loadConfig();
             try { await initBridgeAndLoadLiked(); } catch (e) { log('Ошибка: ' + e.message); }
         } else if (cmd === 'q' || cmd === 'й') {
             running = false;
