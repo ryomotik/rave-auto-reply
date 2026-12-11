@@ -1,5 +1,9 @@
 # Rave DM Auto-Responder
 
+[![VirusTotal auto_reply.js](https://img.shields.io/badge/VirusTotal%20auto__reply.js-0%2F59%20Clean-brightgreen?logo=virustotal)](https://www.virustotal.com/gui/file/4ba462a582c4fdad3085203cb636dfd4870ab44bff881eae573b285181d55826)
+[![VirusTotal Rave_AutoReply.bat](https://img.shields.io/badge/VirusTotal%20Rave__AutoReply.bat-0%2F61%20Clean-brightgreen?logo=virustotal)](https://www.virustotal.com/gui/file/afb9bf5836866aa4dfdc4a04ef292fef9c7252c3055bf1a483e186be01601e35)
+[![Telegram](https://img.shields.io/badge/Telegram-%40ryomotik-26A5E4?logo=telegram)](https://t.me/ryomotik)
+
 > **Author / Автор:** Telegram **[@ryomotik](https://t.me/ryomotik)** | GitHub **[@ryomotik](https://github.com/ryomotik)**
 
 Automatically replies to all Direct Messages (1000+ backlog & real-time incoming DMs) in **Rave Desktop** on Windows, marks replied chats as **read/opened**, and runs cleanly in the background without stealing mouse or keyboard focus.
@@ -53,6 +57,14 @@ Automatically replies to all Direct Messages (1000+ backlog & real-time incoming
 | `profileDir` | `""` | Custom `--user-data-dir` path (leave empty for default profile) |
 | `dryRun` | `false` | `true` = simulate without sending real messages |
 
+### Security & VirusTotal Reports
+Both executable/script files are 100% open-source and verified clean on VirusTotal:
+
+| File | Detection | SHA-256 | Report |
+|---|---|---|---|
+| `auto_reply.js` | **0 / 59** (Clean) | `4ba462a582c4fdad3085203cb636dfd4870ab44bff881eae573b285181d55826` | [View on VirusTotal](https://www.virustotal.com/gui/file/4ba462a582c4fdad3085203cb636dfd4870ab44bff881eae573b285181d55826) |
+| `Rave_AutoReply.bat` | **0 / 61** (Clean) | `afb9bf5836866aa4dfdc4a04ef292fef9c7252c3055bf1a483e186be01601e35` | [View on VirusTotal](https://www.virustotal.com/gui/file/afb9bf5836866aa4dfdc4a04ef292fef9c7252c3055bf1a483e186be01601e35) |
+
 ---
 
 ## 🇷🇺 Русский
@@ -87,6 +99,14 @@ Automatically replies to all Direct Messages (1000+ backlog & real-time incoming
 | `t` | Переключить тестовый режим (`dryRun`) / боевой |
 | `r` | Перечитать `config.json` без перезапуска |
 | `q` | Сохранить прогресс и выйти |
+
+### Безопасность и отчёты VirusTotal
+Оба файла полностью с открытым исходным кодом и проверены на VirusTotal:
+
+| Файл | Результат | SHA-256 | Отчёт |
+|---|---|---|---|
+| `auto_reply.js` | **0 / 59** (Чисто) | `4ba462a582c4fdad3085203cb636dfd4870ab44bff881eae573b285181d55826` | [Открыть на VirusTotal](https://www.virustotal.com/gui/file/4ba462a582c4fdad3085203cb636dfd4870ab44bff881eae573b285181d55826) |
+| `Rave_AutoReply.bat` | **0 / 61** (Чисто) | `afb9bf5836866aa4dfdc4a04ef292fef9c7252c3055bf1a483e186be01601e35` | [Открыть на VirusTotal](https://www.virustotal.com/gui/file/afb9bf5836866aa4dfdc4a04ef292fef9c7252c3055bf1a483e186be01601e35) |
 
 ---
 
