@@ -5,9 +5,9 @@
 
 > **Author / Автор:** Telegram **[@ryomotik](https://t.me/ryomotik)** | GitHub **[@ryomotik](https://github.com/ryomotik)**
 
-A zero-dependency toolkit for **Rave Desktop** on Windows:
-1. **Rave DM Auto-Responder (`auto_reply.js`)** — automatically replies to all Direct Messages (1000+ backlog & real-time incoming DMs), marks replied chats as **read/opened**, and runs cleanly in the background.
-2. **Rave Liked Auto-Player (`liked_player.js`)** — automatically fetches all your **Liked videos** directly from your Rave account, opens a **PUBLIC** room, and plays them in an endless loop (works alongside the DM Auto-Responder on the same debug port `9229`).
+A zero-dependency toolkit for **Rave Desktop** on Windows / Набор инструментов для **Rave Desktop** на Windows (без лишних библиотек):
+1. **Rave DM Auto-Responder (`auto_reply.js`)** — automatically replies to all Direct Messages (1000+ backlog & real-time incoming DMs) and marks replied chats as **read/opened**. / Автоматически отвечает на все личные сообщения (1000+ старых + новые) и помечает чаты **прочитанными**.
+2. **Rave Liked Auto-Player (`liked_player.js`)** — fetches all your **Liked videos** directly from your Rave account, opens a **PUBLIC** room, and loops them 24/7. / Загружает все твои **лайкнутые видео** прямо из Rave, открывает **публичную** комнату и крутит их по кругу 24/7.
 
 [English](#-english) | [Русский](#-русский)
 
@@ -106,6 +106,16 @@ All scripts are 100% open-source plain JavaScript / Batch:
    cd rave-auto-reply
    ```
 3. Запускай **`Rave_AutoReply.bat`** (автоответчик ЛС) и/или **`Rave_LikedPlayer.bat`** (лайкнутые видео по кругу).
+
+### Безопасность и проверка SHA-256 / VirusTotal
+Все скрипты с полностью открытым исходным кодом (чистый JavaScript / Batch):
+
+| Файл | SHA-256 | VirusTotal |
+|---|---|---|
+| `Rave_AutoReply.bat` | `afb9bf5836866aa4dfdc4a04ef292fef9c7252c3055bf1a483e186be01601e35` | [0 / 61 Чисто](https://www.virustotal.com/gui/file/afb9bf5836866aa4dfdc4a04ef292fef9c7252c3055bf1a483e186be01601e35) |
+| `auto_reply.js` | `4e21039fc78a5acfd91bfff29e36de9ec5c57be0edadfc13ac4d6cefeb34736a` | [Проверить на VirusTotal](https://www.virustotal.com/gui/file/4e21039fc78a5acfd91bfff29e36de9ec5c57be0edadfc13ac4d6cefeb34736a) |
+| `liked_player.js` | `bf95802a325a20dd40050795a9bef61a59e0fcf5e7f403f670be4a7e84d56e06` | [Проверить на VirusTotal](https://www.virustotal.com/gui/file/bf95802a325a20dd40050795a9bef61a59e0fcf5e7f403f670be4a7e84d56e06) |
+| `Rave_LikedPlayer.bat` | `6155079ae45c0ba32570589f590d9557ba9c891ef9257bb4037e77ecb4970151` | [Проверить на VirusTotal](https://www.virustotal.com/gui/file/6155079ae45c0ba32570589f590d9557ba9c891ef9257bb4037e77ecb4970151) |
 
 ---
 
