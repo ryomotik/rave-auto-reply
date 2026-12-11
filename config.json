@@ -1,0 +1,14 @@
+{
+  "_author": "Telegram: @ryomotik (https://t.me/ryomotik)",
+  "replyText": "Отвечаю только в Telegram: @ryomotik",
+  "mode": "all",
+  "replyOncePerUser": true,
+  "markAsRead": true,
+  "delayMinMs": 3000,
+  "delayMaxMs": 6000,
+  "pollIntervalMs": 5000,
+  "errorBackoffMs": 30000,
+  "debugPort": 9229,
+  "profileDir": "",
+  "dryRun": false
+}

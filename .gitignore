@@ -1,0 +1,6 @@
+# Runtime state & logs (do not commit personal chat data)
+replied_state.json
+auto_reply.log
+node_modules/
+.DS_Store
+Thumbs.db

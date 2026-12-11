@@ -1,0 +1,104 @@
+# Rave DM Auto-Responder
+
+> **Author / Автор:** Telegram **[@ryomotik](https://t.me/ryomotik)** | GitHub **[@ryomotik](https://github.com/ryomotik)**
+
+Automatically replies to all Direct Messages (1000+ backlog & real-time incoming DMs) in **Rave Desktop** on Windows, marks replied chats as **read/opened**, and runs cleanly in the background without stealing mouse or keyboard focus.
+
+[English](#-english) | [Русский](#-русский)
+
+---
+
+## 🇬🇧 English
+
+### Features
+- **Full Backlog + Real-Time Monitoring:** Processes all existing DM conversations (newest first) and continuously picks up new incoming messages.
+- **Auto-Mark as Read:** Sends native Rave read receipts (`sendBulkReadReceipts`) so every replied chat is marked as opened/read across desktop and mobile.
+- **Zero UI Hijacking:** Connects directly to Rave Desktop's Electron DM window via Chrome DevTools Protocol (CDP) — works even when Rave is minimized.
+- **Anti-Spam Protection:** Randomized human-like delay (`3–6s`), automatic error backoff (`30s`), and persistent state (`replied_state.json`) so you never double-reply to the same chat.
+- **Live Console Dashboard:** Real-time stats, hotkeys for pause/resume, dry-run testing mode, and live config reload.
+- **Zero Dependencies:** Pure Node.js (v18+ / v20+ / v24+ with built-in `fetch` and `WebSocket`).
+
+### Requirements
+- **Windows** with [Rave Desktop](https://rave.io/) installed and logged in
+- **Node.js 22+** (built-in `WebSocket` and `fetch`)
+
+### Quick Start
+1. Clone or download this repository:
+   ```bash
+   git clone https://github.com/ryomotik/rave-auto-reply.git
+   cd rave-auto-reply
+   ```
+2. Edit `config.json` and set your `replyText`:
+   ```json
+   {
+     "replyText": "Отвечаю только в Telegram: @ryomotik",
+     "mode": "all",
+     "replyOncePerUser": true,
+     "markAsRead": true,
+     "delayMinMs": 3000,
+     "delayMaxMs": 6000,
+     "dryRun": false
+   }
+   ```
+3. Double-click **`Rave_AutoReply.bat`** (or run `node auto_reply.js`).
+   - To test without sending real messages, run: `node auto_reply.js --dry-run`
+
+### Console Hotkeys
+| Key | Action |
+|---|---|
+| `p` | Pause / Resume |
+| `t` | Toggle Dry-Run (test) / Live mode |
+| `r` | Reload `config.json` on the fly |
+| `q` | Save progress and exit |
+
+### Configuration (`config.json`)
+| Option | Default | Description |
+|---|---|---|
+| `replyText` | `"Отвечаю только в Telegram: @ryomotik"` | Auto-reply message text |
+| `mode` | `"all"` | `"all"` = all chats where the other user sent the last message; `"unseen"` = unread chats only |
+| `replyOncePerUser` | `true` | `true` = reply once per chat; `false` = reply to every new incoming message |
+| `markAsRead` | `true` | Mark the chat as read/opened when replying |
+| `delayMinMs` / `delayMaxMs` | `3000` / `6000` | Random delay range between replies (ms) |
+| `debugPort` | `9229` | Local CDP port used to connect to Rave |
+| `profileDir` | `""` | Custom `--user-data-dir` path (leave empty for default profile) |
+| `dryRun` | `false` | `true` = simulate without sending real messages |
+
+---
+
+## 🇷🇺 Русский
+
+### Возможности
+- **Разбор всей истории (1000+ чатов) + новые входящие:** Отвечает на все существующие диалоги (сначала самые свежие) и каждые 5 секунд подхватывает новые сообщения.
+- **Авто-прочтение чатов:** Отправляет официальный статус «прочитано» в Rave — чаты сразу отмечаются открытыми и на ПК, и на телефоне.
+- **Работа в фоне:** Подключается напрямую к DM-окну Rave через Chrome DevTools Protocol (CDP) — не трогает мышку и клавиатуру, работает даже со свёрнутым Rave.
+- **Защита от спама и дублей:** Случайная задержка (`3–6` сек), пауза при ошибках (`30` сек) и сохранение прогресса в `replied_state.json`.
+- **Удобная консоль:** Живая статистика, пауза, тестовый режим и перезагрузка конфига на лету.
+- **Без лишних библиотек:** Чистый Node.js, ничего устанавливать через `npm` не нужно.
+
+### Требования
+- **Windows** с установленным и авторизованным [Rave Desktop](https://rave.io/)
+- **Node.js 22+** (встроенные `WebSocket` и `fetch`)
+
+### Быстрый запуск
+1. Скачай или склонируй репозиторий:
+   ```bash
+   git clone https://github.com/ryomotik/rave-auto-reply.git
+   cd rave-auto-reply
+   ```
+2. Открой `config.json` и укажи свой текст в `replyText`.
+3. Запусти **`Rave_AutoReply.bat`** двойным кликом (или `node auto_reply.js`).
+   - Для безопасного теста без отправки сообщений: `node auto_reply.js --dry-run`
+
+### Управление в консоли
+| Клавиша | Действие |
+|---|---|
+| `p` | Пауза / Продолжить |
+| `t` | Переключить тестовый режим (`dryRun`) / боевой |
+| `r` | Перечитать `config.json` без перезапуска |
+| `q` | Сохранить прогресс и выйти |
+
+---
+
+<p align="center">
+  Made by <a href="https://t.me/ryomotik">@ryomotik</a> • Telegram: <a href="https://t.me/ryomotik">t.me/ryomotik</a>
+</p>
