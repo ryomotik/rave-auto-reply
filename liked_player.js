@@ -34,6 +34,9 @@ let chatMsgIndex = 0;
 let knownRoomId = null;
 let knownUsers = new Set();
 const greetedAt = new Map();
+let seenChatRoomId = null;
+let seenChatKeys = new Set();
+const mentionRepliedAt = new Map();
 
 const state = {
     connected: false,
@@ -61,12 +64,16 @@ function loadConfig() {
         chatTimerEnabled: true,
         chatIntervalSec: 240,
         chatMessages: [
-            'Отвечаю только в тг @ryomotik 👋',
-            'Заходите в мой Telegram: @ryomotik'
+            'Привет всем! 👋',
+            'Добро пожаловать!'
         ],
-        welcomeEnabled: true,
-        welcomeMessage: 'Привет, {name}! Мой тг: @ryomotik 👋',
-        welcomeCooldownSec: 600
+        welcomeEnabled: false,
+        welcomeMessage: 'Привет, {name}! Добро пожаловать 👋',
+        welcomeCooldownSec: 600,
+        replyOnMentionEnabled: true,
+        mentionReplyText: 'Привет, {name}! Пиши мне в Telegram 👋',
+        mentionKeywords: ['админ', 'хост', 'лидер', 'создатель', 'тг', 'tg', 'телега', 'телеграм', 'telegram'],
+        mentionCooldownSec: 60
     };
     try {
         if (fs.existsSync(CONFIG_PATH)) {
@@ -539,6 +546,78 @@ async function handleRoomChatFeatures() {
             }
         }
     }
+    // 3. Reply in room chat ONLY when someone mentions / replies to me or uses trigger keywords
+    if (config.replyOnMentionEnabled && config.mentionReplyText) {
+        try {
+            const chatSnap = await evalInApp(`(() => {
+                const st = window.__raveLikedPlayer?.store?.getState();
+                if (!st) return null;
+                const meshId = st.mesh?.meshId || null;
+                const selfId = Number(st.users?.self || st.directMessages?.dmInitializedForUser || 0);
+                const selfProf = st.users?.cache?.[selfId] || {};
+                const selfNames = [selfProf.handle, selfProf.displayName, selfProf.name]
+                    .filter(Boolean)
+                    .map(x => String(x).toLowerCase().trim())
+                    .filter(x => x.length >= 2);
+                const keys = Array.isArray(st.meshChat?.chatKeys) ? st.meshChat.chatKeys : [];
+                const cache = st.meshChat?.chatCache || {};
+                const recent = keys.slice(-30).map(k => {
+                    const m = cache[k];
+                    if (!m) return null;
+                    const uid = Number(m.userId || 0);
+                    const replyMsg = m.reply ? cache[m.reply] : null;
+                    const replyToSelf = !!(replyMsg && Number(replyMsg.userId) === selfId);
+                    const metas = Array.isArray(m.user_metas) ? m.user_metas : [];
+                    const taggedSelf = metas.some(um => Number(um?.id) === selfId);
+                    const uProf = st.users?.cache?.[uid] || {};
+                    return {
+                        key: k,
+                        userId: uid,
+                        userName: uProf.displayName || uProf.handle || ('User_' + uid),
+                        text: typeof m.data === 'string' ? m.data : '',
+                        replyToSelf,
+                        taggedSelf
+                    };
+                }).filter(Boolean);
+                return { meshId, selfId, selfNames, recent };
+            })()`, 5000);
+
+            if (chatSnap && chatSnap.meshId) {
+                if (seenChatRoomId !== chatSnap.meshId) {
+                    // First time in this room: mark existing chat messages as already seen
+                    seenChatRoomId = chatSnap.meshId;
+                    seenChatKeys = new Set(chatSnap.recent.map(m => m.key));
+                } else {
+                    const keywords = Array.isArray(config.mentionKeywords)
+                        ? config.mentionKeywords.map(k => String(k).toLowerCase().trim()).filter(Boolean)
+                        : [];
+                    const cooldownMs = Math.max(10, Number(config.mentionCooldownSec) || 60) * 1000;
+
+                    for (const m of chatSnap.recent) {
+                        if (seenChatKeys.has(m.key)) continue;
+                        seenChatKeys.add(m.key);
+                        if (!m.userId || m.userId === chatSnap.selfId) continue;
+
+                        const lower = (m.text || '').toLowerCase();
+                        const namedSelf = chatSnap.selfNames.some(n => lower.includes(n) || lower.includes('@' + n));
+                        const hasKeyword = keywords.some(kw => lower.includes(kw));
+
+                        if (m.taggedSelf || m.replyToSelf || namedSelf || hasKeyword) {
+                            const lastRep = mentionRepliedAt.get(m.userId) || 0;
+                            if (now - lastRep >= cooldownMs) {
+                                const replyMsg = config.mentionReplyText.replace(/\{name\}/gi, m.userName);
+                                const ok = await sendRoomChatMessage(replyMsg);
+                                if (ok) {
+                                    mentionRepliedAt.set(m.userId, now);
+                                    log(`[Чат ответ -> ${m.userName}] ${replyMsg.slice(0, 45)}`);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        } catch (_) {}
+    }
 }
 
 async function checkPlayback() {
@@ -644,7 +723,7 @@ function renderUI() {
 
     console.log(`  Статус:     ${paused ? '\x1b[33mПАУЗА\x1b[0m' : '\x1b[32mИГРАЕТ ПО КРУГУ\x1b[0m'}   |   Shuffle: ${config.shuffle ? '\x1b[32mВкл\x1b[0m' : 'Выкл'}   |   Лайкнутых: \x1b[1m${playlist.length}\x1b[0m`);
     console.log(`  Комната:    ${state.meshId ? '\x1b[32m' + state.meshId + '\x1b[0m' : '\x1b[90m(откроется при старте видео)\x1b[0m'}   |   Доступ: ${state.privacyMode === 'PUBLIC' ? '\x1b[32mPUBLIC (для всех)\x1b[0m' : (state.privacyMode || (config.publicRoom ? 'Авто-PUBLIC' : 'По умолчанию'))}`);
-    console.log(`  Чат-бот:    Таймер: ${config.chatTimerEnabled ? `\x1b[32mкаждые ${config.chatIntervalSec}с\x1b[0m` : 'Выкл'}   |   Приветствие: ${config.welcomeEnabled ? '\x1b[32mВкл\x1b[0m' : 'Выкл'}   |   Отправлено в чат: \x1b[1m${state.chatSentCount}\x1b[0m`);
+    console.log(`  Чат-бот:    Обращения: ${config.replyOnMentionEnabled ? '\x1b[32mВкл\x1b[0m' : 'Выкл'} | Таймер: ${config.chatTimerEnabled ? `\x1b[32m${config.chatIntervalSec}с\x1b[0m` : 'Выкл'} | Привет: ${config.welcomeEnabled ? '\x1b[32mВкл\x1b[0m' : 'Выкл'} | Отправлено: \x1b[1m${state.chatSentCount}\x1b[0m`);
     console.log('\x1b[90m──────────────────────────────────────────────────────────────────────────────\x1b[0m');
     if (cur) {
         console.log(`  Сейчас [${currentIndex + 1}/${playlist.length}]: \x1b[35m${cur.title.slice(0, 62)}\x1b[0m`);

@@ -18,7 +18,8 @@ A zero-dependency toolkit for **Rave Desktop** on Windows / Набор инст�
 ### 1. Rave DM Auto-Responder (`Rave_AutoReply.bat`)
 - **Full Backlog + Real-Time Monitoring:** Processes all existing DM conversations (newest first) and continuously picks up new incoming messages.
 - **Auto-Mark as Read:** Sends native Rave read receipts (`sendBulkReadReceipts`) so every replied chat is marked as opened/read across desktop and mobile (compatible with both Stable and Alpha builds).
-- **Interactive First-Run Wizard:** On first launch, prompts you to enter your custom auto-reply text, target mode (`all` or `unseen`), and auto-read setting.
+- **Auto-Accept Friend Requests:** Automatically checks incoming friend requests every 15 seconds and accepts them with a safe rate-limited delay (toggleable via `f` or `config.json`).
+- **Interactive First-Run Wizard:** On first launch, prompts you to enter your custom auto-reply text, target mode (`all` or `unseen`), auto-read, and auto-accept friends settings.
 - **Anti-Spam Protection:** Randomized human-like delay (`3–6s`), automatic error backoff (`30s`), and persistent state (`replied_state.json`).
 
 **Hotkeys (`auto_reply.js`):**
@@ -26,6 +27,7 @@ A zero-dependency toolkit for **Rave Desktop** on Windows / Набор инст�
 |---|---|
 | `p` | Pause / Resume |
 | `c` | Change auto-reply text on the fly |
+| `f` | Toggle Auto-Accept Friend Requests ON/OFF |
 | `t` | Toggle Dry-Run (test) / Live mode |
 | `r` | Reload `config.json` on the fly |
 | `q` | Save progress and exit |
@@ -33,7 +35,7 @@ A zero-dependency toolkit for **Rave Desktop** on Windows / Набор инст�
 ### 2. Rave Liked Auto-Player (`Rave_LikedPlayer.bat`)
 - **Direct Rave Liked List:** Loads all your liked videos directly from your Rave account (up to 500+ items across pages) — no manual playlist files needed.
 - **Endless Loop & Public Room:** Automatically starts a room, switches privacy to **PUBLIC** so anyone can join, and plays each video to the end before switching to the next inside the same room.
-- **Room Chat Bot (Timer + Welcome):** Automatically sends rotating messages to the room chat on a timer (e.g., every 4 minutes) and welcomes new users as they join (with per-user anti-spam cooldown).
+- **Room Chat Bot (Mentions + Optional Timer/Welcome):** Replies in the room chat when someone tags you, replies to your message, or uses configured keywords (plus optional periodic messages and new-user welcome).
 - **Runs Simultaneously:** Uses the same local CDP port (`9229`) as `auto_reply.js`, so both tools can run at the same time in one Rave window.
 
 **Hotkeys (`liked_player.js`):**
@@ -63,8 +65,8 @@ All scripts are 100% open-source plain JavaScript / Batch:
 | File | SHA-256 | VirusTotal |
 |---|---|---|
 | `Rave_AutoReply.bat` | `afb9bf5836866aa4dfdc4a04ef292fef9c7252c3055bf1a483e186be01601e35` | [0 / 61 Clean](https://www.virustotal.com/gui/file/afb9bf5836866aa4dfdc4a04ef292fef9c7252c3055bf1a483e186be01601e35) |
-| `auto_reply.js` | `4e21039fc78a5acfd91bfff29e36de9ec5c57be0edadfc13ac4d6cefeb34736a` | [Check on VirusTotal](https://www.virustotal.com/gui/file/4e21039fc78a5acfd91bfff29e36de9ec5c57be0edadfc13ac4d6cefeb34736a) |
-| `liked_player.js` | `6b934baeb250bd7fae3ccd973b2cd700e3cf11c0447d2c81634dee18ff228e73` | [Check on VirusTotal](https://www.virustotal.com/gui/file/6b934baeb250bd7fae3ccd973b2cd700e3cf11c0447d2c81634dee18ff228e73) |
+| `auto_reply.js` | `709485fe13ea10a19c9b1280678bf05e7139057066847cf01bd6b2038f9d2d9b` | [Check on VirusTotal](https://www.virustotal.com/gui/file/709485fe13ea10a19c9b1280678bf05e7139057066847cf01bd6b2038f9d2d9b) |
+| `liked_player.js` | `62f7c30d86bceaafbcdf812cf6fdd94dfe9eaa8698a4763c5d065cf3df98a71c` | [Check on VirusTotal](https://www.virustotal.com/gui/file/62f7c30d86bceaafbcdf812cf6fdd94dfe9eaa8698a4763c5d065cf3df98a71c) |
 | `Rave_LikedPlayer.bat` | `6155079ae45c0ba32570589f590d9557ba9c891ef9257bb4037e77ecb4970151` | [Check on VirusTotal](https://www.virustotal.com/gui/file/6155079ae45c0ba32570589f590d9557ba9c891ef9257bb4037e77ecb4970151) |
 
 ---
@@ -74,7 +76,8 @@ All scripts are 100% open-source plain JavaScript / Batch:
 ### 1. Автоответчик ЛС (`Rave_AutoReply.bat`)
 - **Разбор всей истории (1000+ чатов) + новые входящие:** Отвечает на все диалоги (сначала самые свежие) и каждые 5 секунд подхватывает новые сообщения.
 - **Авто-прочтение чатов:** Отправляет официальный статус «прочитано» в Rave (работает и на обычной, и на Alpha-версии Rave).
-- **Мастер первого запуска:** При первом старте сам спросит твой текст автоответа, режим и авто-прочтение, и сохранит всё в `config.json`.
+- **Автопринятие заявок в друзья:** Каждые 15 секунд проверяет входящие заявки в друзья и автоматически принимает их с безопасной задержкой (можно вкл/выкл клавишей `f` или в `config.json`).
+- **Мастер первого запуска:** При первом старте сам спросит твой текст автоответа, режим, авто-прочтение и автопринятие друзей, и сохранит всё в `config.json`.
 - **Защита от спама и дублей:** Случайная задержка (`3–6` сек), пауза при ошибках (`30` сек) и сохранение прогресса в `replied_state.json`.
 
 **Управление (`auto_reply.js`):**
@@ -82,6 +85,7 @@ All scripts are 100% open-source plain JavaScript / Batch:
 |---|---|
 | `p` | Пауза / Продолжить |
 | `c` | Изменить текст автоответа прямо в консоли |
+| `f` | Вкл / выкл автопринятие заявок в друзья |
 | `t` | Переключить тестовый режим (`dryRun`) / боевой |
 | `r` | Перечитать `config.json` без перезапуска |
 | `q` | Сохранить прогресс и выйти |
@@ -89,7 +93,7 @@ All scripts are 100% open-source plain JavaScript / Batch:
 ### 2. Автопроигрыватель лайкнутых видео (`Rave_LikedPlayer.bat`)
 - **Прямо из лайкнутых Rave:** Сам загружает все твои лайкнутые видео из аккаунта (до 500+ штук) — никаких ручных списков.
 - **Бесконечный повтор + Публичная комната:** Сам создаёт комнату, переводит её в режим **PUBLIC** (чтобы могли заходить другие) и доигрывает каждое видео до конца, переключая следующее прямо внутри комнаты.
-- **Чат-бот комнаты (таймер + приветствие):** Автоматически пишет твои сообщения в чат комнаты по таймеру (например, каждые 4 минуты) и приветствует новых зашедших (`Привет, {name}! ...`) с защитой от спама.
+- **Чат-бот комнаты (ответ на обращения + опционально таймер/приветствие):** Отвечает в чате комнаты, когда тебя тегают, отвечают на твоё сообщение или пишут ключевые слова (плюс при желании можно включить таймер и приветствие).
 - **Совместная работа:** Подключается к тому же порту `9229`, что и автоответчик — можно запускать оба скрипта одновременно.
 
 **Управление (`liked_player.js`):**
@@ -117,8 +121,8 @@ All scripts are 100% open-source plain JavaScript / Batch:
 | Файл | SHA-256 | VirusTotal |
 |---|---|---|
 | `Rave_AutoReply.bat` | `afb9bf5836866aa4dfdc4a04ef292fef9c7252c3055bf1a483e186be01601e35` | [0 / 61 Чисто](https://www.virustotal.com/gui/file/afb9bf5836866aa4dfdc4a04ef292fef9c7252c3055bf1a483e186be01601e35) |
-| `auto_reply.js` | `4e21039fc78a5acfd91bfff29e36de9ec5c57be0edadfc13ac4d6cefeb34736a` | [Проверить на VirusTotal](https://www.virustotal.com/gui/file/4e21039fc78a5acfd91bfff29e36de9ec5c57be0edadfc13ac4d6cefeb34736a) |
-| `liked_player.js` | `6b934baeb250bd7fae3ccd973b2cd700e3cf11c0447d2c81634dee18ff228e73` | [Проверить на VirusTotal](https://www.virustotal.com/gui/file/6b934baeb250bd7fae3ccd973b2cd700e3cf11c0447d2c81634dee18ff228e73) |
+| `auto_reply.js` | `709485fe13ea10a19c9b1280678bf05e7139057066847cf01bd6b2038f9d2d9b` | [Проверить на VirusTotal](https://www.virustotal.com/gui/file/709485fe13ea10a19c9b1280678bf05e7139057066847cf01bd6b2038f9d2d9b) |
+| `liked_player.js` | `62f7c30d86bceaafbcdf812cf6fdd94dfe9eaa8698a4763c5d065cf3df98a71c` | [Проверить на VirusTotal](https://www.virustotal.com/gui/file/62f7c30d86bceaafbcdf812cf6fdd94dfe9eaa8698a4763c5d065cf3df98a71c) |
 | `Rave_LikedPlayer.bat` | `6155079ae45c0ba32570589f590d9557ba9c891ef9257bb4037e77ecb4970151` | [Проверить на VirusTotal](https://www.virustotal.com/gui/file/6155079ae45c0ba32570589f590d9557ba9c891ef9257bb4037e77ecb4970151) |
 
 ---

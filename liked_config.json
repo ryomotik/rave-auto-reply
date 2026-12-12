@@ -8,12 +8,26 @@
   "autoResume": true,
   "minVideoPlaySec": 15,
   "profileDir": "",
-  "chatTimerEnabled": true,
+  "chatTimerEnabled": false,
   "chatIntervalSec": 240,
   "chatMessages": [
     "Привет всем! 👋"
   ],
-  "welcomeEnabled": true,
+  "welcomeEnabled": false,
   "welcomeMessage": "Привет, {name}! Добро пожаловать 👋",
-  "welcomeCooldownSec": 600
+  "welcomeCooldownSec": 600,
+  "replyOnMentionEnabled": true,
+  "mentionReplyText": "Привет, {name}! Пиши мне в Telegram 👋",
+  "mentionKeywords": [
+    "админ",
+    "хост",
+    "лидер",
+    "создатель",
+    "тг",
+    "tg",
+    "телега",
+    "телеграм",
+    "telegram"
+  ],
+  "mentionCooldownSec": 60
 }
