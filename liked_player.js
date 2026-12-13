@@ -37,6 +37,7 @@ const greetedAt = new Map();
 let seenChatRoomId = null;
 let seenChatKeys = new Set();
 const mentionRepliedAt = new Map();
+let publicSetForMeshId = null;
 
 const state = {
     connected: false,
@@ -416,6 +417,7 @@ async function playItemAt(index) {
 
 async function ensurePublicRoom() {
     if (!config.publicRoom || cliDryRun) return;
+    if (state.meshId && publicSetForMeshId === state.meshId) return;
     try {
         const res = await evalInApp(`(async () => {
             const { store, meshMod } = window.__raveLikedPlayer || {};
@@ -423,14 +425,28 @@ async function ensurePublicRoom() {
             const st = store.getState();
             const meshId = st?.mesh?.meshId;
             const curPrivacy = st?.mesh?.meshStatePrivacyMode;
+            const privInit = !!st?.mesh?.isPrivacyInitialized;
             if (!meshId) return { meshId: null, curPrivacy };
-            if (curPrivacy === 'PUBLIC') return { meshId, curPrivacy, alreadyPublic: true };
+            if (curPrivacy === 'PUBLIC' && privInit) return { meshId, curPrivacy, alreadyPublic: true };
             const pubEnum = meshMod.UV;
-            const pubVal = (pubEnum && pubEnum.PUBLIC !== undefined) ? pubEnum.PUBLIC : 'PUBLIC';
-            await store.dispatch(meshMod.Ws({ privacy: pubVal }));
+            const pubVal = (pubEnum && pubEnum.PUBLIC !== undefined) ? pubEnum.PUBLIC : 0;
+            const payload = { privacy: pubVal };
+            const ms = st?.meshSettings;
+            if (!privInit && ms) {
+                if (meshMod['d$'] && ms.initPlayback !== undefined) payload.playback = meshMod['d$'][ms.initPlayback];
+                if (meshMod.ao && ms.initVoip !== undefined) payload.voip = meshMod.ao[ms.initVoip];
+            }
+            await store.dispatch(meshMod.Ws(payload));
+            try {
+                const setInit = meshMod.Ay?.actions?.setPrivacyInitialized;
+                if (typeof setInit === 'function') store.dispatch(setInit(true));
+            } catch (_) {}
             return { meshId, curPrivacy, switchedToPublic: true };
         })()`, 10000);
-        if (res?.curPrivacy) state.privacyMode = res.switchedToPublic ? 'PUBLIC' : res.curPrivacy;
+        if (res?.meshId) {
+            publicSetForMeshId = res.meshId;
+            state.privacyMode = (res.switchedToPublic || res.alreadyPublic) ? 'PUBLIC' : res.curPrivacy;
+        }
         if (res?.switchedToPublic) {
             log('Комната переключена в режим PUBLIC (открыта для всех)!');
         }
