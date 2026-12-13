@@ -1,5 +1,8 @@
 {
   "_author": "Telegram: @ryomotik (https://t.me/ryomotik)",
+  "source": "liked",
+  "playlistFile": "playlist.txt",
+  "defaultFallbackDurationSec": 900,
   "shuffle": false,
   "publicRoom": true,
   "debugPort": 9229,

@@ -1,6 +1,6 @@
 /**
  * ============================================================================
- *  Rave Liked Auto-Player (Автопроигрыватель лайкнутых видео Rave по кругу)
+ *  Rave Universal Auto-Player (Лайкнутые Rave + Любые плейлисты по кругу)
  *  Author: @ryomotik (https://t.me/ryomotik)
  *  GitHub: https://github.com/ryomotik/rave-auto-reply
  * ============================================================================
@@ -20,6 +20,8 @@ const cliDryRun = process.argv.includes('--dry-run');
 
 let config = loadConfig();
 let ws = null;
+let rl = null;
+let isPrompting = false;
 let msgIdCounter = 1;
 const pendingEval = new Map();
 
@@ -54,22 +56,24 @@ const state = {
 
 function loadConfig() {
     const defaults = {
+        source: 'liked', // 'liked' (лайкнутые Rave) | 'playlist' (файл playlist.txt / ссылки с любых сайтов)
+        playlistFile: 'playlist.txt',
+        defaultFallbackDurationSec: 900,
         shuffle: false,
         publicRoom: true,
         debugPort: 9229,
         maxPages: 10,
-        pollIntervalMs: 3000,
+        pollIntervalMs: 5000,
         autoResume: true,
         minVideoPlaySec: 15,
         profileDir: '',
-        chatTimerEnabled: true,
+        chatTimerEnabled: false,
         chatIntervalSec: 240,
         chatMessages: [
-            'Привет всем! 👋',
-            'Добро пожаловать!'
+            'Привет, {name}! Пиши мне в Telegram 👋'
         ],
         welcomeEnabled: false,
-        welcomeMessage: 'Привет, {name}! Добро пожаловать 👋',
+        welcomeMessage: 'Привет, {name}! Привет, {name}! Пиши мне в Telegram 👋',
         welcomeCooldownSec: 600,
         replyOnMentionEnabled: true,
         mentionReplyText: 'Привет, {name}! Пиши мне в Telegram 👋',
@@ -84,6 +88,30 @@ function loadConfig() {
     return defaults;
 }
 
+function saveConfig() {
+    try {
+        fs.writeFileSync(CONFIG_PATH, JSON.stringify(config, null, 2), 'utf-8');
+    } catch (_) {}
+}
+
+function getPlaylistPath() {
+    const f = config.playlistFile || 'playlist.txt';
+    return path.isAbsolute(f) ? f : path.join(APP_DIR, f);
+}
+
+function ensurePlaylistFile() {
+    const p = getPlaylistPath();
+    if (!fs.existsSync(p)) {
+        fs.writeFileSync(
+            p,
+            '# Свой плейлист для Rave Auto-Player (YouTube, VK, Rutube, 18+ и любые сайты)\n' +
+            '# Вставляй ссылки на видео или на целые плейлисты (по одной ссылке на строку).\n',
+            'utf-8'
+        );
+    }
+    return p;
+}
+
 function log(msg) {
     const ts = new Date().toLocaleTimeString('ru-RU');
     state.logs.push(`[${ts}] ${msg}`);
@@ -96,6 +124,7 @@ function sleep(ms) {
 }
 
 function parseIsoDuration(iso) {
+    if (typeof iso === 'number' && !isNaN(iso) && iso > 0) return Math.round(iso);
     if (!iso || typeof iso !== 'string') return 0;
     const m = iso.match(/PT(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?/i);
     if (!m) return 0;
@@ -118,6 +147,164 @@ function shuffleArray(arr) {
         [copy[i], copy[j]] = [copy[j], copy[i]];
     }
     return copy;
+}
+
+function detectProvider(url) {
+    try {
+        const host = new URL(url).hostname.replace(/^www\./i, '').toLowerCase();
+        if (host.includes('youtube.com') || host === 'youtu.be') return 'youtube';
+        if (host.includes('vk.com') || host.includes('vkvideo.ru')) return 'vk';
+        if (host.includes('rutube.ru')) return 'rutube';
+        if (host.includes('wemesh.ca')) return 'rave';
+        return host.split('.')[0] || 'web';
+    } catch (_) {
+        return 'web';
+    }
+}
+
+// Universal playlist expander: YouTube + Pornhub + XVideos/XNXX + XHamster + SpankBang + VK + generic HTML playlists
+async function expandPlaylistUrl(url) {
+    const cleanUrl = String(url || '').trim();
+    if (!cleanUrl) return [];
+
+    let parsed;
+    try {
+        parsed = new URL(cleanUrl);
+    } catch (_) {
+        return [{ url: cleanUrl, title: cleanUrl, durationSec: 0, provider: 'web', isExternal: true }];
+    }
+
+    const host = parsed.hostname.toLowerCase();
+    const pathLower = parsed.pathname.toLowerCase();
+    const isYTPlaylist = (host.includes('youtube.com') || host.includes('youtu.be')) &&
+        (pathLower.includes('/playlist') || parsed.searchParams.has('list'));
+    const looksLikePlaylist = isYTPlaylist ||
+        /\/(playlist|playlists|favorite|favorites|album|albums|collection|collections|sets?|channels?)\b/i.test(pathLower) ||
+        /playlist_id=|list=/i.test(parsed.search);
+
+    if (!looksLikePlaylist) {
+        return [{
+            url: cleanUrl,
+            title: cleanUrl,
+            durationSec: 0,
+            provider: detectProvider(cleanUrl),
+            isExternal: !host.includes('wemesh.ca')
+        }];
+    }
+
+    try {
+        const resp = await fetch(cleanUrl, {
+            headers: {
+                'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
+                'Accept-Language': 'ru-RU,ru;q=0.9,en-US;q=0.8,en;q=0.7',
+                'Cookie': 'age_verified=1; accessAgeDisclaimerPH=1; accessAgeDisclaimerUK=1'
+            },
+            signal: AbortSignal.timeout(12000)
+        });
+        const html = await resp.text();
+        const foundUrls = [];
+        const seen = new Set();
+
+        const addFound = (u, title = '') => {
+            try {
+                const abs = new URL(u, parsed.origin).toString();
+                if (!seen.has(abs)) {
+                    seen.add(abs);
+                    foundUrls.push({
+                        url: abs,
+                        title: title || abs,
+                        durationSec: 0,
+                        provider: detectProvider(abs),
+                        isExternal: !abs.includes('wemesh.ca')
+                    });
+                }
+            } catch (_) {}
+        };
+
+        if (isYTPlaylist) {
+            const re = /"videoId":"([a-zA-Z0-9_-]{11})"/g;
+            let m;
+            while ((m = re.exec(html)) !== null) {
+                addFound(`https://www.youtube.com/watch?v=${m[1]}`);
+            }
+        } else if (host.includes('pornhub.')) {
+            const re = /href="(\/view_video\.php\?viewkey=[a-zA-Z0-9]+)"/gi;
+            let m;
+            while ((m = re.exec(html)) !== null) addFound(m[1]);
+        } else if (host.includes('xvideos.') || host.includes('xnxx.')) {
+            const re = /href="(\/video[a-zA-Z0-9._-]+\/[^"'\s?#]+)"/gi;
+            let m;
+            while ((m = re.exec(html)) !== null) addFound(m[1]);
+        } else if (host.includes('xhamster.')) {
+            const re = /href="(https?:\/\/[^"']*xhamster[^"']*\/videos\/[^"'\s?#]+|\/videos\/[^"'\s?#]+)"/gi;
+            let m;
+            while ((m = re.exec(html)) !== null) addFound(m[1]);
+        } else if (host.includes('spankbang.')) {
+            const re = /href="(\/[a-z0-9]+\/video\/[^"'\s?#]+)"/gi;
+            let m;
+            while ((m = re.exec(html)) !== null) addFound(m[1]);
+        } else if (host.includes('tnaflix.')) {
+            const re = /href="(\/[^"'\s]+\/video\d+)"/gi;
+            let m;
+            while ((m = re.exec(html)) !== null) addFound(m[1]);
+        } else if (host.includes('vk.com') || host.includes('vkvideo.ru')) {
+            const re = /href="(\/video-?\d+_\d+)"/gi;
+            let m;
+            while ((m = re.exec(html)) !== null) addFound(m[1]);
+        } else if (host.includes('rutube.ru')) {
+            const re = /href="(\/video\/[a-f0-9]{20,}\/?)"/gi;
+            let m;
+            while ((m = re.exec(html)) !== null) addFound(m[1]);
+        } else {
+            // Generic video link extractor for other sites
+            const re = /href="([^"']*(?:\/watch\?v=|\/view_video\.php\?viewkey=|\/video[s]?\/[a-zA-Z0-9_-]{4,})[^"']*)"/gi;
+            let m;
+            while ((m = re.exec(html)) !== null) addFound(m[1]);
+        }
+
+        if (foundUrls.length > 0) {
+            log(`Развёрнут плейлист (${detectProvider(cleanUrl)}): найдено ${foundUrls.length} видео`);
+            return foundUrls;
+        }
+    } catch (e) {
+        log(`Не удалось развернуть плейлист напрямую (${e.message}), добавляю как ссылку.`);
+    }
+
+    return [{
+        url: cleanUrl,
+        title: cleanUrl,
+        durationSec: 0,
+        provider: detectProvider(cleanUrl),
+        isExternal: !host.includes('wemesh.ca')
+    }];
+}
+
+async function loadCustomPlaylist() {
+    const filePath = ensurePlaylistFile();
+    const lines = fs.readFileSync(filePath, 'utf-8').split(/\r?\n/);
+    const items = [];
+    const seen = new Set();
+
+    for (const rawLine of lines) {
+        const line = rawLine.trim();
+        if (!line || line.startsWith('#') || line.startsWith('//')) continue;
+        const parts = line.split(/\s+/);
+        const url = parts[0];
+        const customDur = parts.length > 1 ? parseInt(parts[1], 10) : 0;
+
+        const expanded = await expandPlaylistUrl(url);
+        for (const it of expanded) {
+            if (!seen.has(it.url)) {
+                seen.add(it.url);
+                if (!isNaN(customDur) && customDur > 0) it.durationSec = customDur;
+                items.push(it);
+            }
+        }
+    }
+
+    playlist = config.shuffle ? shuffleArray(items) : items;
+    log(`Загружен свой плейлист (${path.basename(filePath)}): ${playlist.length} видео${config.shuffle ? ' (shuffle)' : ''}`);
+    return playlist;
 }
 
 function isRaveRunning() {
@@ -242,9 +429,8 @@ function evalInApp(expression, timeoutMs = 20000) {
     });
 }
 
-async function initBridgeAndLoadLiked() {
+async function initBridge() {
     const res = await evalInApp(`(async () => {
-        // 1. Find Redux store
         function findStore() {
             const rootEl = document.getElementById('root') || document.body?.firstElementChild;
             if (!rootEl) return null;
@@ -276,7 +462,6 @@ async function initBridgeAndLoadLiked() {
         let wpReq = null;
         window.webpackChunkrave_desktop.push([['__liked_player_' + Date.now()], {}, r => wpReq = r]);
 
-        // Locate API module with getUserLikedList, liked actions module (62645), mesh module (0x20ca), and startRave module (0xd4c1)
         let apiMod = null;
         let likedMod = wpReq.m[62645] ? wpReq(62645) : null;
         let meshMod = wpReq.m[0x20ca] ? wpReq(0x20ca) : null;
@@ -314,11 +499,20 @@ async function initBridgeAndLoadLiked() {
             if (apiMod && likedMod && meshMod && startRaveFn) break;
         }
 
+        window.__raveLikedPlayer = { store, apiMod, likedMod, meshMod, startRaveFn };
+        return { ok: true, meshId: store.getState()?.mesh?.meshId || null, hasApi: !!apiMod };
+    })()`, 25000);
+
+    if (!res || res.error) throw new Error(res?.error || 'Не удалось инициализировать мост Rave');
+    state.meshId = res.meshId;
+    return res;
+}
+
+async function loadRaveLiked() {
+    const res = await evalInApp(`(async () => {
+        const { store, apiMod, likedMod } = window.__raveLikedPlayer || {};
         if (!apiMod) return { error: 'getUserLikedList API not found' };
 
-        window.__raveLikedPlayer = { store, apiMod, likedMod, meshMod, startRaveFn };
-
-        // Populate Redux legacyResourceCache via RM(true) & Qr() + collect all pages
         const allItems = [];
         const seenUrls = new Set();
         let cursor = '';
@@ -333,7 +527,8 @@ async function initBridgeAndLoadLiked() {
                         url: it.url,
                         title: it.title || '(без названия)',
                         durationIso: it.duration || '',
-                        provider: it.videoProvider || ''
+                        provider: it.videoProvider || 'rave',
+                        isExternal: false
                     });
                 }
             }
@@ -342,18 +537,14 @@ async function initBridgeAndLoadLiked() {
             cursor = nextCursor;
         }
 
-        // Also trigger RM(true) so Redux legacyResourceCache is hydrated for in-room playback
         if (likedMod && typeof likedMod.RM === 'function') {
             try { await store.dispatch(likedMod.RM(true)); } catch (_) {}
         }
 
-        const meshId = store.getState()?.mesh?.meshId || null;
-        return { ok: true, count: allItems.length, meshId, items: allItems };
+        return { ok: true, count: allItems.length, items: allItems };
     })()`, 30000);
 
-    if (!res || res.error) {
-        throw new Error(res?.error || 'Не удалось загрузить лайкнутые видео');
-    }
+    if (!res || res.error) throw new Error(res?.error || 'Не удалось загрузить лайкнутые видео');
 
     const mapped = res.items.map(it => ({
         ...it,
@@ -361,9 +552,15 @@ async function initBridgeAndLoadLiked() {
     }));
 
     playlist = config.shuffle ? shuffleArray(mapped) : mapped;
-    state.meshId = res.meshId;
-    log(`Загружено лайкнутых видео: ${playlist.length}${config.shuffle ? ' (перемешано)' : ''}`);
-    return res;
+    log(`Загружено лайкнутых Rave: ${playlist.length}${config.shuffle ? ' (shuffle)' : ''}`);
+    return playlist;
+}
+
+async function loadActiveSource() {
+    if (config.source === 'playlist') {
+        return await loadCustomPlaylist();
+    }
+    return await loadRaveLiked();
 }
 
 async function playItemAt(index) {
@@ -373,46 +570,54 @@ async function playItemAt(index) {
     startedAt = Date.now();
     lastSwitchAt = Date.now();
     state.currentTime = 0;
-    state.duration = item.durationSec;
+    state.duration = item.durationSec || config.defaultFallbackDurationSec;
 
     if (cliDryRun) {
         log(`[ТЕСТ] Включил бы #${currentIndex + 1}: ${item.title.slice(0, 45)}`);
         return;
     }
 
-    // Try native in-room switch first (keeps everyone in the same room!), or startRaveFromResourceUrl to create room
-    const safeUrl = JSON.stringify(item.url);
-    const nativeRes = await evalInApp(`(async () => {
-        const { store, likedMod, startRaveFn } = window.__raveLikedPlayer || {};
-        if (!store) return { method: 'none' };
-        const st = store.getState();
-        const meshId = st?.mesh?.meshId || null;
-        const inCache = !!st?.legacyResources?.legacyResourceCache?.[${safeUrl}];
-        if (meshId && inCache && likedMod && typeof likedMod.Aq === 'function') {
-            await store.dispatch(likedMod.Aq(${safeUrl}, 0));
-            return { method: 'in-room', meshId };
-        }
-        if (typeof startRaveFn === 'function') {
-            await store.dispatch(startRaveFn(${safeUrl}));
-            const newMeshId = store.getState()?.mesh?.meshId || null;
-            return { method: 'startRave', meshId: newMeshId };
-        }
-        return { method: 'deeplink', meshId };
-    })()`, 20000);
+    // Internal Rave URLs -> native in-room switch or startRaveFromResourceUrl
+    if (!item.isExternal) {
+        const safeUrl = JSON.stringify(item.url);
+        const nativeRes = await evalInApp(`(async () => {
+            const { store, likedMod, startRaveFn } = window.__raveLikedPlayer || {};
+            if (!store) return { method: 'none' };
+            const st = store.getState();
+            const meshId = st?.mesh?.meshId || null;
+            const inCache = !!st?.legacyResources?.legacyResourceCache?.[${safeUrl}];
+            if (meshId && inCache && likedMod && typeof likedMod.Aq === 'function') {
+                await store.dispatch(likedMod.Aq(${safeUrl}, 0));
+                return { method: 'in-room', meshId };
+            }
+            if (typeof startRaveFn === 'function') {
+                await store.dispatch(startRaveFn(${safeUrl}));
+                const newMeshId = store.getState()?.mesh?.meshId || null;
+                return { method: 'startRave', meshId: newMeshId };
+            }
+            return { method: 'deeplink', meshId };
+        })()`, 20000);
 
-    state.meshId = nativeRes?.meshId || state.meshId;
+        state.meshId = nativeRes?.meshId || state.meshId;
 
-    if (nativeRes?.method === 'in-room') {
-        log(`[▶ В комнате] #${currentIndex + 1}/${playlist.length}: ${item.title.slice(0, 48)}`);
-    } else if (nativeRes?.method === 'startRave') {
-        log(`[▶ Создал комнату] #${currentIndex + 1}/${playlist.length}: ${item.title.slice(0, 46)}`);
-    } else {
-        const encoded = encodeURIComponent(item.url);
-        const profileArg = config.profileDir ? `--user-data-dir="${config.profileDir}"` : '';
-        const cmd = `start "" "${RAVE_PATH}" ${profileArg} "rave://video/${encoded}"`;
-        exec(cmd);
-        log(`[▶ Запуск] #${currentIndex + 1}/${playlist.length}: ${item.title.slice(0, 48)}`);
+        if (nativeRes?.method === 'in-room') {
+            log(`[▶ В комнате] #${currentIndex + 1}/${playlist.length}: ${item.title.slice(0, 48)}`);
+            return;
+        }
+        if (nativeRes?.method === 'startRave') {
+            publicSetForMeshId = null;
+            log(`[▶ Создал комнату] #${currentIndex + 1}/${playlist.length}: ${item.title.slice(0, 46)}`);
+            return;
+        }
     }
+
+    // External web URLs (YouTube, VK, Pornhub, XVideos, XHamster, Rutube, direct mp4, etc.) -> native rave://video/
+    publicSetForMeshId = null;
+    const encoded = encodeURIComponent(item.url);
+    const profileArg = config.profileDir ? `--user-data-dir="${config.profileDir}"` : '';
+    const cmd = `start "" "${RAVE_PATH}" ${profileArg} "rave://video/${encoded}"`;
+    exec(cmd);
+    log(`[▶ ${item.provider}] #${currentIndex + 1}/${playlist.length}: ${item.title.slice(0, 48)}`);
 }
 
 async function ensurePublicRoom() {
@@ -458,7 +663,6 @@ async function sendRoomChatMessage(text) {
     const safeText = JSON.stringify(String(text));
     try {
         const res = await evalInApp(`(async () => {
-            // Find mounted Mesh React component instance via Fiber
             const rootEl = document.getElementById('root') || document.body?.firstElementChild;
             if (!rootEl) return { ok: false, reason: 'no-root' };
             const fk = Object.keys(rootEl).find(k => k.startsWith('__reactContainer') || k.startsWith('__reactFiber'));
@@ -480,7 +684,6 @@ async function sendRoomChatMessage(text) {
             }
             if (!meshInst) return { ok: false, reason: 'no-mesh-instance' };
 
-            // Find the submit-chat handler on Mesh instance (contains submitTextOnly)
             let submitKey = null;
             for (const k of Object.keys(meshInst)) {
                 const fn = meshInst[k];
@@ -496,7 +699,6 @@ async function sendRoomChatMessage(text) {
                 await meshInst[submitKey](${safeText});
                 return { ok: true, method: submitKey };
             }
-            // Fallback: call sendChatMessageToBackend directly
             await meshInst.sendChatMessageToBackend({ chatString: ${safeText}, finishedUpload: [], user_metas: [], links: [] });
             return { ok: true, method: 'sendChatMessageToBackend' };
         })()`, 10000);
@@ -512,7 +714,6 @@ async function handleRoomChatFeatures() {
     if (!state.meshId || cliDryRun) return;
     const now = Date.now();
 
-    // 1. Check for newly joined users -> welcome them
     if (config.welcomeEnabled && config.welcomeMessage) {
         try {
             const roomData = await evalInApp(`(() => {
@@ -536,7 +737,6 @@ async function handleRoomChatFeatures() {
             if (roomData && roomData.meshId) {
                 state.roomUsersCount = roomData.users.length;
                 if (knownRoomId !== roomData.meshId) {
-                    // First time seeing this room — seed existing users so we don't spam them
                     knownRoomId = roomData.meshId;
                     knownUsers = new Set(roomData.users.map(u => u.id));
                 } else {
@@ -564,11 +764,9 @@ async function handleRoomChatFeatures() {
         } catch (_) {}
     }
 
-    // 2. Timed periodic chat message
     if (config.chatTimerEnabled && Array.isArray(config.chatMessages) && config.chatMessages.length > 0) {
         const intervalMs = Math.max(30, Number(config.chatIntervalSec) || 240) * 1000;
         if (lastChatTimerAt === 0) {
-            // Send first message 20s after room opens
             lastChatTimerAt = now - intervalMs + 20000;
         } else if (now - lastChatTimerAt >= intervalMs) {
             const msg = config.chatMessages[chatMsgIndex % config.chatMessages.length];
@@ -580,7 +778,7 @@ async function handleRoomChatFeatures() {
             }
         }
     }
-    // 3. Reply in room chat ONLY when someone mentions / replies to me or uses trigger keywords
+
     if (config.replyOnMentionEnabled && config.mentionReplyText) {
         try {
             const chatSnap = await evalInApp(`(() => {
@@ -618,7 +816,6 @@ async function handleRoomChatFeatures() {
 
             if (chatSnap && chatSnap.meshId) {
                 if (seenChatRoomId !== chatSnap.meshId) {
-                    // First time in this room: mark existing chat messages as already seen
                     seenChatRoomId = chatSnap.meshId;
                     seenChatKeys = new Set(chatSnap.recent.map(m => m.key));
                 } else {
@@ -662,7 +859,6 @@ async function checkPlayback() {
     const now = Date.now();
     const elapsedSec = Math.floor((now - startedAt) / 1000);
 
-    // Don't switch too quickly right after starting
     if ((now - lastSwitchAt) < (config.minVideoPlaySec * 1000)) {
         state.currentTime = elapsedSec;
         return;
@@ -674,7 +870,10 @@ async function checkPlayback() {
             const meshId = st?.mesh?.meshId || null;
             const pos = st?.mesh?.meshStatePosition || 0;
             const status = st?.mesh?.meshStateStatus || 'UNKNOWN';
-            // Ignore Rave lobby background videos (lines_diagonal.mp4 / bokeh.mp4 / loop=true / app.asar)
+            const meta = st?.mesh?.currentVideoMetadata || null;
+            const metaTitle = meta?.title || null;
+            const metaDur = meta?.duration || meta?.durationSec || meta?.durationPT || 0;
+
             const realVideo = [...document.querySelectorAll('video')].find(v => {
                 const src = (v.currentSrc || v.src || '').toLowerCase();
                 if (v.loop) return false;
@@ -686,6 +885,8 @@ async function checkPlayback() {
                     source: 'video',
                     meshId,
                     status,
+                    metaTitle,
+                    metaDur,
                     currentTime: Math.round(realVideo.currentTime || 0),
                     duration: Math.round(realVideo.duration || 0),
                     ended: !!realVideo.ended,
@@ -696,6 +897,8 @@ async function checkPlayback() {
                 source: 'mesh',
                 meshId,
                 status,
+                metaTitle,
+                metaDur,
                 currentTime: Math.round(pos || 0),
                 duration: 0,
                 ended: false,
@@ -705,9 +908,21 @@ async function checkPlayback() {
 
         if (info?.meshId) state.meshId = info.meshId;
 
+        // Hydrate real title & duration for external URLs from Rave metadata
+        if (info?.metaTitle && item.title === item.url) {
+            item.title = info.metaTitle;
+        }
+        const parsedMetaDur = parseIsoDuration(info?.metaDur);
+        if (parsedMetaDur > 10 && (!item.durationSec || item.durationSec <= 0)) {
+            item.durationSec = parsedMetaDur;
+        }
+
         if (info && info.source === 'video') {
             state.currentTime = info.currentTime;
-            if (info.duration > 0) state.duration = info.duration;
+            if (info.duration > 0) {
+                state.duration = info.duration;
+                if (!item.durationSec) item.durationSec = info.duration;
+            }
             state.videoPaused = info.paused;
 
             if (info.ended || (info.duration > 10 && info.currentTime >= info.duration - 3)) {
@@ -724,11 +939,11 @@ async function checkPlayback() {
             return;
         }
 
-        // If playing in a Rave webview/mesh where <video> isn't in top DOM, use meshStatePosition vs exact ISO duration
+        const effectiveDur = item.durationSec || config.defaultFallbackDurationSec || 900;
         if (info && info.meshId && info.currentTime > 0) {
             state.currentTime = info.currentTime;
-            state.duration = item.durationSec;
-            if (item.durationSec > 10 && info.currentTime >= item.durationSec - 3) {
+            state.duration = effectiveDur;
+            if (effectiveDur > 10 && info.currentTime >= effectiveDur - 3) {
                 log('Видео дошло до конца (mesh position) -> следующее...');
                 await playItemAt(currentIndex + 1);
             }
@@ -736,34 +951,35 @@ async function checkPlayback() {
         }
     } catch (_) {}
 
-    // Fallback timer using exact ISO duration from Rave liked item
+    const effectiveDur = item.durationSec || config.defaultFallbackDurationSec || 900;
     state.currentTime = elapsedSec;
-    state.duration = item.durationSec;
-    if (elapsedSec >= item.durationSec + 5) {
+    state.duration = effectiveDur;
+    if (elapsedSec >= effectiveDur + 5) {
         log('Таймер видео истёк -> следующее видео...');
         await playItemAt(currentIndex + 1);
     }
 }
 
 function renderUI() {
-    if (cliOnce) return;
+    if (cliOnce || isPrompting) return;
     process.stdout.write('\x1b[2J\x1b[0;0H');
     const cur = playlist[currentIndex];
     const next = playlist.length > 0 ? playlist[(currentIndex + 1) % playlist.length] : null;
+    const srcLabel = config.source === 'playlist' ? `\x1b[33mПлейлист (${config.playlistFile})\x1b[0m` : '\x1b[32mЛайкнутые Rave\x1b[0m';
 
     console.log('\x1b[36m╔══════════════════════════════════════════════════════════════════════════════╗\x1b[0m');
-    console.log('\x1b[36m║              \x1b[1m\x1b[37mRAVE LIKED AUTO-PLAYER (ПО КРУГУ) — by @ryomotik\x1b[0m\x1b[36m                ║\x1b[0m');
+    console.log('\x1b[36m║           \x1b[1m\x1b[37mRAVE UNIVERSAL AUTO-PLAYER (ПО КРУГУ) — by @ryomotik\x1b[0m\x1b[36m               ║\x1b[0m');
     console.log('\x1b[36m╚══════════════════════════════════════════════════════════════════════════════╝\x1b[0m\n');
 
-    console.log(`  Статус:     ${paused ? '\x1b[33mПАУЗА\x1b[0m' : '\x1b[32mИГРАЕТ ПО КРУГУ\x1b[0m'}   |   Shuffle: ${config.shuffle ? '\x1b[32mВкл\x1b[0m' : 'Выкл'}   |   Лайкнутых: \x1b[1m${playlist.length}\x1b[0m`);
-    console.log(`  Комната:    ${state.meshId ? '\x1b[32m' + state.meshId + '\x1b[0m' : '\x1b[90m(откроется при старте видео)\x1b[0m'}   |   Доступ: ${state.privacyMode === 'PUBLIC' ? '\x1b[32mPUBLIC (для всех)\x1b[0m' : (state.privacyMode || (config.publicRoom ? 'Авто-PUBLIC' : 'По умолчанию'))}`);
-    console.log(`  Чат-бот:    Обращения: ${config.replyOnMentionEnabled ? '\x1b[32mВкл\x1b[0m' : 'Выкл'} | Таймер: ${config.chatTimerEnabled ? `\x1b[32m${config.chatIntervalSec}с\x1b[0m` : 'Выкл'} | Привет: ${config.welcomeEnabled ? '\x1b[32mВкл\x1b[0m' : 'Выкл'} | Отправлено: \x1b[1m${state.chatSentCount}\x1b[0m`);
+    console.log(`  Источник:   ${srcLabel}   |   Видео: \x1b[1m${playlist.length}\x1b[0m   |   Shuffle: ${config.shuffle ? '\x1b[32mВкл\x1b[0m' : 'Выкл'}`);
+    console.log(`  Статус:     ${paused ? '\x1b[33mПАУЗА\x1b[0m' : '\x1b[32mИГРАЕТ ПО КРУГУ\x1b[0m'}   |   Доступ: ${state.privacyMode === 'PUBLIC' ? '\x1b[32mPUBLIC\x1b[0m' : (state.privacyMode || (config.publicRoom ? 'Авто-PUBLIC' : 'Обычный'))}`);
+    console.log(`  Чат-бот:    Обращения: ${config.replyOnMentionEnabled ? '\x1b[32mВкл\x1b[0m' : 'Выкл'} | Таймер: ${config.chatTimerEnabled ? `\x1b[32m${config.chatIntervalSec}с\x1b[0m` : 'Выкл'} | Отправлено: \x1b[1m${state.chatSentCount}\x1b[0m`);
     console.log('\x1b[90m──────────────────────────────────────────────────────────────────────────────\x1b[0m');
     if (cur) {
         console.log(`  Сейчас [${currentIndex + 1}/${playlist.length}]: \x1b[35m${cur.title.slice(0, 62)}\x1b[0m`);
         console.log(`  Время:      \x1b[32m${formatTime(state.currentTime)} / ${formatTime(state.duration)}\x1b[0m  (${cur.provider || 'rave'})`);
     } else {
-        console.log('  Сейчас:     (ожидание старта)');
+        console.log('  Сейчас:     (плейлист пуст — нажми "l" чтобы вставить ссылку или "v" чтобы сменить источник)');
     }
     if (next) {
         console.log(`  Следующее:  \x1b[90m${next.title.slice(0, 62)}\x1b[0m`);
@@ -771,14 +987,19 @@ function renderUI() {
     console.log('\x1b[90m──────────────────────────────────────────────────────────────────────────────\x1b[0m');
     for (const l of state.logs) console.log('   ' + l);
     console.log('\x1b[90m──────────────────────────────────────────────────────────────────────────────\x1b[0m');
-    console.log('  Команды: \x1b[32mn\x1b[0m след. | \x1b[32mb\x1b[0m пред. | \x1b[32mm\x1b[0m написать в чат | \x1b[32ms\x1b[0m shuffle | \x1b[32mp\x1b[0m пауза | \x1b[32mr\x1b[0m reload | \x1b[32mq\x1b[0m выход');
+    console.log('  \x1b[32mn\x1b[0m след | \x1b[32mb\x1b[0m пред | \x1b[32ml\x1b[0m кинуть плейлист | \x1b[32mv\x1b[0m лайки/плейлист | \x1b[32ms\x1b[0m shuffle | \x1b[32mm\x1b[0m чат | \x1b[32mp\x1b[0m пауза | \x1b[32mr\x1b[0m reload | \x1b[32mq\x1b[0m выход');
     process.stdout.write('\x1b[33m> \x1b[0m');
+}
+
+function askLine(q) {
+    return new Promise(resolve => rl.question(q, ans => resolve(ans.trim())));
 }
 
 function setupConsole() {
     if (cliOnce) return;
-    const rl = readline.createInterface({ input: process.stdin, output: process.stdout });
+    rl = readline.createInterface({ input: process.stdin, output: process.stdout });
     rl.on('line', async (line) => {
+        if (isPrompting) return;
         const cmd = line.trim().toLowerCase();
         if (cmd === 'n' || cmd === 'т') {
             await playItemAt(currentIndex + 1);
@@ -789,17 +1010,50 @@ function setupConsole() {
             log(paused ? 'Пауза автопереключения.' : 'Автопереключение возобновлено.');
         } else if (cmd === 's' || cmd === 'ы') {
             config.shuffle = !config.shuffle;
+            saveConfig();
             if (config.shuffle) playlist = shuffleArray(playlist);
             log(`Shuffle: ${config.shuffle ? 'ВКЛ' : 'ВЫКЛ'}`);
+        } else if (cmd === 'v' || cmd === 'м') {
+            config.source = config.source === 'liked' ? 'playlist' : 'liked';
+            saveConfig();
+            currentIndex = -1;
+            try {
+                await loadActiveSource();
+                if (playlist.length > 0) await playItemAt(0);
+            } catch (e) {
+                log('Ошибка смены источника: ' + e.message);
+            }
+        } else if (cmd === 'l' || cmd === 'д') {
+            isPrompting = true;
+            const pasted = await askLine('\nВставь ссылку на плейлист или видео (YouTube, VK, 18+ и т.д., Enter = отмена): ');
+            if (pasted) {
+                const modeAns = await askLine('Заменить текущий плейлист [1] или добавить в конец [2]? (Enter = 1): ');
+                const pFile = ensurePlaylistFile();
+                if (modeAns === '2') {
+                    fs.appendFileSync(pFile, `\n${pasted}\n`, 'utf-8');
+                } else {
+                    fs.writeFileSync(pFile, `# Свой плейлист Rave\n${pasted}\n`, 'utf-8');
+                }
+                config.source = 'playlist';
+                saveConfig();
+                currentIndex = -1;
+                try {
+                    await loadCustomPlaylist();
+                    if (playlist.length > 0) await playItemAt(0);
+                } catch (e) {
+                    log('Ошибка загрузки плейлиста: ' + e.message);
+                }
+            }
+            isPrompting = false;
         } else if (cmd === 'm' || cmd === 'ь') {
             const msg = Array.isArray(config.chatMessages) && config.chatMessages.length > 0
                 ? config.chatMessages[chatMsgIndex++ % config.chatMessages.length]
-                : 'Привет! @ryomotik';
+                : (config.mentionReplyText || 'Привет!');
             const ok = await sendRoomChatMessage(msg);
             log(ok ? `[Чат вручную] ${msg.slice(0, 50)}` : '[Чат] Комната ещё не открыта.');
         } else if (cmd === 'r' || cmd === 'к') {
             config = loadConfig();
-            try { await initBridgeAndLoadLiked(); } catch (e) { log('Ошибка: ' + e.message); }
+            try { await loadActiveSource(); } catch (e) { log('Ошибка: ' + e.message); }
         } else if (cmd === 'q' || cmd === 'й') {
             running = false;
             process.exit(0);
@@ -816,12 +1070,14 @@ async function main() {
         try {
             if (!state.connected) {
                 await ensureConnected();
-                await initBridgeAndLoadLiked();
+                await initBridge();
+                await loadActiveSource();
 
                 if (cliOnce) {
                     console.log(JSON.stringify({
                         ok: true,
-                        totalLikedLoaded: playlist.length,
+                        source: config.source,
+                        totalLoaded: playlist.length,
                         meshId: state.meshId,
                         first3: playlist.slice(0, 3).map(v => ({ title: v.title, duration: formatTime(v.durationSec), provider: v.provider }))
                     }, null, 2));

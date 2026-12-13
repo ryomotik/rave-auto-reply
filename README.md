@@ -31,9 +31,9 @@ A zero-dependency toolkit for **Rave Desktop** on Windows / Набор инст�
 | `r` | Reload `config.json` on the fly |
 | `q` | Save progress and exit |
 
-### 2. Rave Liked Auto-Player (`Rave_LikedPlayer.bat`)
-- **Direct Rave Liked List:** Loads all your liked videos directly from your Rave account (up to 500+ items across pages) — no manual playlist files needed.
-- **Endless Loop & Public Room:** Automatically starts a room, switches privacy to **PUBLIC** so anyone can join, and plays each video to the end before switching to the next inside the same room.
+### 2. Rave Universal Auto-Player (`Rave_LikedPlayer.bat`)
+- **Rave Liked List OR Any Custom Playlist:** Plays either all your liked videos directly from your Rave account (up to 500+ items) **or** any custom playlist (`playlist.txt` or pasted directly via `l`) — supports YouTube, VK, Rutube, 18+ sites, and any URL supported by Rave, with automatic playlist URL expansion!
+- **Endless Loop & Public Room:** Automatically starts a room, switches privacy to **PUBLIC** so anyone can join, and plays each video to the end before switching to the next.
 - **Room Chat Bot (Mentions + Optional Timer/Welcome):** Replies in the room chat when someone tags you, replies to your message, or uses configured keywords (plus optional periodic messages and new-user welcome).
 - **Runs Simultaneously:** Uses the same local CDP port (`9229`) as `auto_reply.js`, so both tools can run at the same time in one Rave window.
 
@@ -41,10 +41,12 @@ A zero-dependency toolkit for **Rave Desktop** on Windows / Набор инст�
 | Key | Action |
 |---|---|
 | `n` / `b` | Next / Previous video |
+| `l` | Paste a playlist or video URL (YouTube, VK, 18+, etc.) directly in console |
+| `v` | Switch source: Rave Liked ⇄ Custom `playlist.txt` |
 | `m` | Send a room chat message immediately |
 | `s` | Toggle Shuffle mode |
 | `p` | Pause / Resume auto-switching |
-| `r` | Reload `liked_config.json` & Liked list |
+| `r` | Reload `liked_config.json` & active playlist |
 | `q` | Exit |
 
 ### Requirements & Quick Start
@@ -68,7 +70,7 @@ All scripts are 100% open-source plain JavaScript / Batch:
 | `Rave_LikedPlayer.bat` | `95776816fcbe284d702a596038ee76af4de194b17342e581b780115a04ed1e0e` | [Check on VirusTotal](https://www.virustotal.com/gui/file/95776816fcbe284d702a596038ee76af4de194b17342e581b780115a04ed1e0e) |
 | `Rave_Start_All.bat` | `22746bf50656945c8c7e1780323934e3e9100c1b7eb66c707e9836ed6e7a38a0` | [Check on VirusTotal](https://www.virustotal.com/gui/file/22746bf50656945c8c7e1780323934e3e9100c1b7eb66c707e9836ed6e7a38a0) |
 | `auto_reply.js` | `212e685bda967905dd083443e7a87eda71c69d893d162c3db2aa8d12f10a70e6` | [Check on VirusTotal](https://www.virustotal.com/gui/file/212e685bda967905dd083443e7a87eda71c69d893d162c3db2aa8d12f10a70e6) |
-| `liked_player.js` | `74c2ddd23bf7379241e38bc1cfb56f9e653c0a4f792231efc972b551cbf5bfaf` | [Check on VirusTotal](https://www.virustotal.com/gui/file/74c2ddd23bf7379241e38bc1cfb56f9e653c0a4f792231efc972b551cbf5bfaf) |
+| `liked_player.js` | `5b116d7e507f1d12ba085412db74cf4030a14b2fbab3da5e5cfc70532a6c344d` | [Check on VirusTotal](https://www.virustotal.com/gui/file/5b116d7e507f1d12ba085412db74cf4030a14b2fbab3da5e5cfc70532a6c344d) |
 
 ---
 
@@ -89,9 +91,9 @@ All scripts are 100% open-source plain JavaScript / Batch:
 | `r` | Перечитать `config.json` без перезапуска |
 | `q` | Сохранить прогресс и выйти |
 
-### 2. Автопроигрыватель лайкнутых видео (`Rave_LikedPlayer.bat`)
-- **Прямо из лайкнутых Rave:** Сам загружает все твои лайкнутые видео из аккаунта (до 500+ штук) — никаких ручных списков.
-- **Бесконечный повтор + Публичная комната:** Сам создаёт комнату, переводит её в режим **PUBLIC** (чтобы могли заходить другие) и доигрывает каждое видео до конца, переключая следующее прямо внутри комнаты.
+### 2. Универсальный автопроигрыватель (`Rave_LikedPlayer.bat`)
+- **Лайкнутые Rave ИЛИ любой плейлист:** Крутит по кругу либо все твои лайкнутые из Rave (до 500+ видео), **либо** твой плейлист (`playlist.txt` или ссылку прямо в консоль по клавише `l`) — поддерживает YouTube, VK, Rutube, 18+ сайты и любые ссылки, которые открывает Rave (умеет сам разворачивать ссылки на плейлисты!).
+- **Бесконечный повтор + Публичная комната:** Сам создаёт комнату, переводит её в режим **PUBLIC** (чтобы могли заходить другие) и доигрывает каждое видео до конца.
 - **Чат-бот комнаты (ответ на обращения + опционально таймер/приветствие):** Отвечает в чате комнаты, когда тебя тегают, отвечают на твоё сообщение или пишут ключевые слова (плюс при желании можно включить таймер и приветствие).
 - **Совместная работа:** Подключается к тому же порту `9229`, что и автоответчик — можно запускать оба скрипта одновременно.
 
@@ -99,10 +101,12 @@ All scripts are 100% open-source plain JavaScript / Batch:
 | Клавиша | Действие |
 |---|---|
 | `n` / `b` | Следующее / Предыдущее видео |
+| `l` | Вставить ссылку на плейлист или видео прямо в консоль (любой сайт) |
+| `v` | Переключить источник: Лайкнутые Rave ⇄ Свой `playlist.txt` |
 | `m` | Отправить сообщение в чат комнаты прямо сейчас |
 | `s` | Вкл / выкл перемешивание (`shuffle`) |
 | `p` | Пауза / Продолжить автопереключение |
-| `r` | Перечитать `liked_config.json` и обновить список |
+| `r` | Перечитать `liked_config.json` и обновить плейлист |
 | `q` | Выход |
 
 ### Быстрый запуск
@@ -123,7 +127,7 @@ All scripts are 100% open-source plain JavaScript / Batch:
 | `Rave_LikedPlayer.bat` | `95776816fcbe284d702a596038ee76af4de194b17342e581b780115a04ed1e0e` | [Проверить на VirusTotal](https://www.virustotal.com/gui/file/95776816fcbe284d702a596038ee76af4de194b17342e581b780115a04ed1e0e) |
 | `Rave_Start_All.bat` | `22746bf50656945c8c7e1780323934e3e9100c1b7eb66c707e9836ed6e7a38a0` | [Проверить на VirusTotal](https://www.virustotal.com/gui/file/22746bf50656945c8c7e1780323934e3e9100c1b7eb66c707e9836ed6e7a38a0) |
 | `auto_reply.js` | `212e685bda967905dd083443e7a87eda71c69d893d162c3db2aa8d12f10a70e6` | [Проверить на VirusTotal](https://www.virustotal.com/gui/file/212e685bda967905dd083443e7a87eda71c69d893d162c3db2aa8d12f10a70e6) |
-| `liked_player.js` | `74c2ddd23bf7379241e38bc1cfb56f9e653c0a4f792231efc972b551cbf5bfaf` | [Проверить на VirusTotal](https://www.virustotal.com/gui/file/74c2ddd23bf7379241e38bc1cfb56f9e653c0a4f792231efc972b551cbf5bfaf) |
+| `liked_player.js` | `5b116d7e507f1d12ba085412db74cf4030a14b2fbab3da5e5cfc70532a6c344d` | [Проверить на VirusTotal](https://www.virustotal.com/gui/file/5b116d7e507f1d12ba085412db74cf4030a14b2fbab3da5e5cfc70532a6c344d) |
 
 ---
 

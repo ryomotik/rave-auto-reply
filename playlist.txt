@@ -1,0 +1,4 @@
+# Custom playlist for Rave Universal Auto-Player (YouTube, VK, Rutube, 18+, any Rave-supported site)
+# Paste individual video links OR full playlist URLs (one URL per line).
+# Lines starting with # are ignored.
+# Press "l" in the console to paste a playlist link directly, or "v" to switch between Rave Liked and this file.
