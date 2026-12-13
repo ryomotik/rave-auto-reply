@@ -33,7 +33,6 @@ let ws = null;
 let rl = null;
 let msgIdCounter = 1;
 const pendingEval = new Map();
-let lastFriendCheckAt = 0;
 let idleLogged = false;
 
 const stats = {
@@ -43,8 +42,6 @@ const stats = {
     queueSize: 0,
     unseenCount: 0,
     sentThisSession: 0,
-    friendsAccepted: 0,
-    pendingFriendsCount: 0,
     skippedAlreadyReplied: 0,
     errors: 0,
     lastAction: 'Инициализация...',
@@ -59,9 +56,6 @@ function loadConfig() {
         mode: 'all', // 'all' | 'unseen'
         replyOncePerUser: true, // true = reply once per chat; false = reply to every new message
         markAsRead: true, // true = mark chat as opened/read when replying
-        autoAcceptFriends: true, // true = auto-accept incoming friend requests
-        friendCheckIntervalSec: 15,
-        friendAcceptDelayMs: 1500,
         delayMinMs: 3000,
         delayMaxMs: 6000,
         pollIntervalMs: 5000,
@@ -126,11 +120,6 @@ async function runFirstTimeSetup() {
         `\n  \x1b[33m3)\x1b[0m Помечать чаты прочитанными? / Mark replied chats as read? (y/n, Enter = y): `
     );
     config.markAsRead = !(readAns.toLowerCase() === 'n' || readAns.toLowerCase() === 'н');
-
-    const friendAns = await askQuestion(
-        `\n  \x1b[33m4)\x1b[0m Автоматически принимать заявки в друзья? / Auto-accept friend requests? (y/n, Enter = y): `
-    );
-    config.autoAcceptFriends = !(friendAns.toLowerCase() === 'n' || friendAns.toLowerCase() === 'н');
 
     config.configured = true;
     saveConfig();
@@ -332,7 +321,7 @@ function evalInDm(expression, timeoutMs = 15000) {
 // Install helper bridge inside dm-window.html (idempotent) — by @ryomotik
 async function initDmBridge() {
     const res = await evalInDm(`(async () => {
-        if (!window.__raveAutoReply || !window.__raveAutoReply.store || !window.__raveAutoReply.sendMessage || !window.__raveAutoReply.markSeen || !window.__raveAutoReply.acceptFriend) {
+        if (!window.__raveAutoReply || !window.__raveAutoReply.store || !window.__raveAutoReply.sendMessage || !window.__raveAutoReply.markSeen) {
             function findStore() {
                 const rootEl = document.getElementById('root') || document.body?.firstElementChild;
                 if (!rootEl) return null;
@@ -405,74 +394,6 @@ async function initDmBridge() {
                 return null;
             }
 
-            function findFriendThunks() {
-                if (!window.webpackChunkrave_desktop) return {};
-                let wpReq = null;
-                window.webpackChunkrave_desktop.push([['__rave_fr_' + Date.now()], {}, (req) => { wpReq = req; }]);
-                if (!wpReq || !wpReq.m) return {};
-
-                let fetchRequestsFn = null, fetchKey = null;
-                let acceptFriendFn = null, acceptKey = null;
-
-                try {
-                    if (wpReq.m[0xbf1c]) {
-                        const usMod = wpReq(0xbf1c);
-                        if (usMod && typeof usMod.Gc === 'function') {
-                            fetchRequestsFn = usMod.Gc;
-                            fetchKey = '0xbf1c.Gc';
-                        }
-                    }
-                } catch (_) {}
-
-                try {
-                    if (wpReq.m[0xceb3]) {
-                        const frMod = wpReq(0xceb3);
-                        if (frMod && typeof frMod['x$'] === 'function') {
-                            acceptFriendFn = frMod['x$'];
-                            acceptKey = '0xceb3.x$';
-                        }
-                    }
-                } catch (_) {}
-
-                if (!fetchRequestsFn || !acceptFriendFn) {
-                    for (const [id, factory] of Object.entries(wpReq.m)) {
-                        if (typeof factory !== 'function') continue;
-                        const src = Function.prototype.toString.call(factory);
-                        if (!fetchRequestsFn && src.includes('getFriendRequestCount') && src.includes('setRequests')) {
-                            try {
-                                const mod = wpReq(id);
-                                for (const k of Object.keys(mod || {})) {
-                                    const fn = mod[k];
-                                    if (typeof fn === 'function' && Function.prototype.toString.call(fn).includes('getFriendRequestCount')) {
-                                        fetchRequestsFn = fn;
-                                        fetchKey = id + '.' + k;
-                                        break;
-                                    }
-                                }
-                            } catch (_) {}
-                        }
-                        if (!acceptFriendFn && src.includes('pendingactionable') && src.includes('setFriendStatus')) {
-                            try {
-                                const mod = wpReq(id);
-                                for (const k of Object.keys(mod || {})) {
-                                    const fn = mod[k];
-                                    if (typeof fn !== 'function') continue;
-                                    const fs = Function.prototype.toString.call(fn);
-                                    if (fs.includes('setFriendStatus') && fs.includes('userSearch') && !fs.includes('decline') && !fs.includes('unfriend') && !fs.includes('unblock') && !fs.includes('blocked')) {
-                                        acceptFriendFn = fn;
-                                        acceptKey = id + '.' + k;
-                                        break;
-                                    }
-                                }
-                            } catch (_) {}
-                        }
-                        if (fetchRequestsFn && acceptFriendFn) break;
-                    }
-                }
-
-                return { fetchRequestsFn, fetchKey, acceptFriendFn, acceptKey };
-            }
-
             let store = null;
             let sendObj = null;
             for (let i = 0; i < 40; i++) {
@@ -483,21 +404,16 @@ async function initDmBridge() {
             }
 
             if (store && sendObj) {
-                const friendObj = findFriendThunks();
                 window.__raveAutoReply = {
                     store,
                     sendMessage: sendObj.fn,
                     markSeen: sendObj.markSeenFn || null,
                     getUnseenIds: sendObj.getUnseenIds || null,
-                    fetchFriendRequests: friendObj.fetchRequestsFn || null,
-                    acceptFriend: friendObj.acceptFriendFn || null,
                     meta: {
                         modId: sendObj.modId,
                         key: sendObj.key,
                         markSeenKey: sendObj.markSeenKey,
-                        hasGetUnseenIds: !!sendObj.getUnseenIds,
-                        fetchFriendsKey: friendObj.fetchKey || null,
-                        acceptFriendKey: friendObj.acceptKey || null
+                        hasGetUnseenIds: !!sendObj.getUnseenIds
                     }
                 };
             } else {
@@ -536,85 +452,8 @@ async function initDmBridge() {
 
     stats.selfId = res.selfId;
     stats.totalThreads = res.threadCount;
-    log(`Мост готов! ID=${res.selfId}, диалогов=${res.threadCount} (send=${res.meta?.modId}.${res.meta?.key}, read=${res.meta?.markSeenKey || 'НЕТ'}, friends=${res.meta?.acceptFriendKey ? 'OK' : 'НЕТ'})`);
+    log(`Мост готов! ID=${res.selfId}, диалогов=${res.threadCount} (send=${res.meta?.modId}.${res.meta?.key}, read=${res.meta?.markSeenKey || 'НЕТ'})`);
     return res;
-}
-
-// Fetch & accept incoming friend requests — by @ryomotik
-async function processFriendRequests(force = false) {
-    if (!config.autoAcceptFriends) return { pendingCount: 0, accepted: 0 };
-    const now = Date.now();
-    const intervalMs = Math.max(5, Number(config.friendCheckIntervalSec) || 15) * 1000;
-    if (!force && now - lastFriendCheckAt < intervalMs) {
-        return { pendingCount: stats.pendingFriendsCount, accepted: 0 };
-    }
-    lastFriendCheckAt = now;
-
-    try {
-        const reqInfo = await evalInDm(`(async () => {
-            const ar = window.__raveAutoReply;
-            if (!ar || !ar.store || !ar.acceptFriend) return { available: false, requests: [] };
-            if (typeof ar.fetchFriendRequests === 'function') {
-                try {
-                    await ar.store.dispatch(ar.fetchFriendRequests());
-                    await new Promise(r => setTimeout(r, 800));
-                } catch (_) {}
-            }
-            const st = ar.store.getState();
-            const rawReqs = Array.isArray(st.userSearch?.requests) ? st.userSearch.requests : [];
-            const cache = st.users?.cache || {};
-            const requests = rawReqs.map(uid => {
-                const id = Number(typeof uid === 'object' ? uid.id : uid);
-                const prof = cache[id] || {};
-                return {
-                    id,
-                    name: prof.displayName || prof.handle || prof.name || ('User_' + id)
-                };
-            }).filter(r => r.id > 0);
-            return { available: true, requests };
-        })()`, 15000);
-
-        if (!reqInfo || !reqInfo.available) return { pendingCount: 0, accepted: 0 };
-        stats.pendingFriendsCount = reqInfo.requests.length;
-        if (cliOnce || reqInfo.requests.length === 0) {
-            return { pendingCount: reqInfo.requests.length, accepted: 0, sample: reqInfo.requests.slice(0, 5) };
-        }
-
-        let acceptedNow = 0;
-        const batch = reqInfo.requests.slice(0, 15);
-        for (const req of batch) {
-            if (!running || paused || !config.autoAcceptFriends) break;
-            if (config.dryRun) {
-                log(`[ТЕСТ] Принял бы в друзья -> ${req.name} (ID ${req.id})`);
-                acceptedNow++;
-                stats.pendingFriendsCount = Math.max(0, stats.pendingFriendsCount - 1);
-                renderUI();
-                await sleep(400);
-                continue;
-            }
-            try {
-                await evalInDm(`(async () => {
-                    const ar = window.__raveAutoReply;
-                    await ar.store.dispatch(ar.acceptFriend(${Number(req.id)}));
-                    return true;
-                })()`, 15000);
-                stats.friendsAccepted++;
-                acceptedNow++;
-                stats.pendingFriendsCount = Math.max(0, stats.pendingFriendsCount - 1);
-                log(`[+Друг] Принята заявка -> ${req.name} (ID ${req.id})`);
-                renderUI();
-                await sleep(Math.max(500, Number(config.friendAcceptDelayMs) || 1500));
-            } catch (e) {
-                stats.errors++;
-                log(`[Ошибка заявки -> ${req.name}]: ${e.message}`);
-                renderUI();
-                await sleep(5000);
-            }
-        }
-        return { pendingCount: stats.pendingFriendsCount, accepted: acceptedNow };
-    } catch (_) {
-        return { pendingCount: stats.pendingFriendsCount, accepted: 0 };
-    }
 }
 
 // Fetch all candidate threads needing a reply (sorted newest first)
@@ -770,7 +609,6 @@ function renderUI() {
     console.log(`  Статус:        ${stateLabel}   |   Режим отправки: ${dryLabel}`);
     console.log(`  Подключение:   ${stats.connected ? '\x1b[32mOK (порт ' + config.debugPort + ')\x1b[0m' : '\x1b[31mОтключено\x1b[0m'}   |   Аккаунт ID: ${stats.selfId || '...'}`);
     console.log(`  Охват:         ${modeLabel}   |   1 ответ на чат: ${config.replyOncePerUser ? 'Да' : 'Нет'}   |   Открывать/читать: ${config.markAsRead ? 'Да' : 'Нет'}`);
-    console.log(`  Авто-друзья:   ${config.autoAcceptFriends ? '\x1b[32mВкл\x1b[0m' : '\x1b[90mВыкл\x1b[0m'}   |   Заявок в очереди: \x1b[33m${stats.pendingFriendsCount}\x1b[0m   |   Принято друзей: \x1b[32m${stats.friendsAccepted}\x1b[0m`);
     console.log(`  Текст ответа:  \x1b[35m${config.replyText}\x1b[0m`);
     console.log(`  Пауза:         ${(config.delayMinMs / 1000).toFixed(1)}–${(config.delayMaxMs / 1000).toFixed(1)} сек между ответами\n`);
 
@@ -784,7 +622,7 @@ function renderUI() {
         console.log('   ' + l);
     }
     console.log('\x1b[90m──────────────────────────────────────────────────────────────────────────────\x1b[0m');
-    console.log(`  Команды: \x1b[32mp\x1b[0m пауза | \x1b[32mc\x1b[0m текст | \x1b[32mf\x1b[0m авто-друзья | \x1b[32mt\x1b[0m тест | \x1b[32mr\x1b[0m reload | \x1b[32mq\x1b[0m выход  \x1b[90m[${AUTHOR_TAG}]\x1b[0m`);
+    console.log(`  Команды: \x1b[32mp\x1b[0m пауза | \x1b[32mc\x1b[0m текст | \x1b[32mt\x1b[0m тест/боевой | \x1b[32mr\x1b[0m reload | \x1b[32mq\x1b[0m выход  \x1b[90m[${AUTHOR_TAG}]\x1b[0m`);
     process.stdout.write('\x1b[33m> \x1b[0m');
 }
 
@@ -808,11 +646,6 @@ function setupConsole() {
                 log(`Текст ответа обновлён: "${config.replyText}"`);
             }
             isPrompting = false;
-            renderUI();
-        } else if (cmd === 'f' || cmd === 'а') {
-            config.autoAcceptFriends = !config.autoAcceptFriends;
-            saveConfig();
-            log(config.autoAcceptFriends ? 'Автопринятие заявок в друзья: ВКЛ.' : 'Автопринятие заявок в друзья: ВЫКЛ.');
             renderUI();
         } else if (cmd === 't' || cmd === 'е') {
             config.dryRun = !config.dryRun;
@@ -853,7 +686,6 @@ async function mainLoop() {
                 continue;
             }
 
-            const friendInfo = await processFriendRequests(cliOnce);
             const candidates = await scanCandidates();
             renderUI();
 
@@ -864,7 +696,6 @@ async function mainLoop() {
                     totalThreads: stats.totalThreads,
                     unseenCount: stats.unseenCount,
                     queueSize: candidates.length,
-                    pendingFriendsCount: friendInfo.pendingCount,
                     skippedAlreadyReplied: stats.skippedAlreadyReplied,
                     dryRun: config.dryRun,
                     replyText: config.replyText,
@@ -879,7 +710,7 @@ async function mainLoop() {
 
             if (candidates.length === 0) {
                 if (!idleLogged) {
-                    log('Все диалоги обработаны! Жду новые сообщения и заявки...');
+                    log('Все диалоги обработаны! Жду новые сообщения...');
                     idleLogged = true;
                     renderUI();
                 }

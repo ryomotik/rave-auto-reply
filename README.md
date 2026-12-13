@@ -19,8 +19,7 @@ A zero-dependency toolkit for **Rave Desktop** on Windows / Набор инст�
 ### 1. Rave DM Auto-Responder (`Rave_AutoReply.bat`)
 - **Full Backlog + Real-Time Monitoring:** Processes all existing DM conversations (newest first) and continuously picks up new incoming messages.
 - **Auto-Mark as Read:** Sends native Rave read receipts (`sendBulkReadReceipts`) so every replied chat is marked as opened/read across desktop and mobile (compatible with both Stable and Alpha builds).
-- **Auto-Accept Friend Requests:** Automatically checks incoming friend requests every 15 seconds and accepts them with a safe rate-limited delay (toggleable via `f` or `config.json`).
-- **Interactive First-Run Wizard:** On first launch, prompts you to enter your custom auto-reply text, target mode (`all` or `unseen`), auto-read, and auto-accept friends settings.
+- **Interactive First-Run Wizard:** On first launch, prompts you to enter your custom auto-reply text, target mode (`all` or `unseen`), and auto-read setting.
 - **Anti-Spam Protection:** Randomized human-like delay (`3–6s`), automatic error backoff (`30s`), and persistent state (`replied_state.json`).
 
 **Hotkeys (`auto_reply.js`):**
@@ -28,7 +27,6 @@ A zero-dependency toolkit for **Rave Desktop** on Windows / Набор инст�
 |---|---|
 | `p` | Pause / Resume |
 | `c` | Change auto-reply text on the fly |
-| `f` | Toggle Auto-Accept Friend Requests ON/OFF |
 | `t` | Toggle Dry-Run (test) / Live mode |
 | `r` | Reload `config.json` on the fly |
 | `q` | Save progress and exit |
@@ -57,7 +55,7 @@ A zero-dependency toolkit for **Rave Desktop** on Windows / Набор инст�
 git clone https://github.com/ryomotik/rave-auto-reply.git
 cd rave-auto-reply
 ```
-- Double-click **`Rave_AutoReply.bat`** to start the DM auto-responder & auto-accept friends.
+- Double-click **`Rave_AutoReply.bat`** to start the DM auto-responder.
 - Double-click **`Rave_LikedPlayer.bat`** to start looping your Rave liked videos in a public room.
 - Or double-click **`Rave_Start_All.bat`** to launch **both** cleanly with one click.
 
@@ -69,7 +67,7 @@ All scripts are 100% open-source plain JavaScript / Batch:
 | `Rave_AutoReply.bat` | `0e5beb3363bebd70968c34a93e168b6ed2940abc5fb6b3daaf94e8426d9d98d2` | [Check on VirusTotal](https://www.virustotal.com/gui/file/0e5beb3363bebd70968c34a93e168b6ed2940abc5fb6b3daaf94e8426d9d98d2) |
 | `Rave_LikedPlayer.bat` | `95776816fcbe284d702a596038ee76af4de194b17342e581b780115a04ed1e0e` | [Check on VirusTotal](https://www.virustotal.com/gui/file/95776816fcbe284d702a596038ee76af4de194b17342e581b780115a04ed1e0e) |
 | `Rave_Start_All.bat` | `22746bf50656945c8c7e1780323934e3e9100c1b7eb66c707e9836ed6e7a38a0` | [Check on VirusTotal](https://www.virustotal.com/gui/file/22746bf50656945c8c7e1780323934e3e9100c1b7eb66c707e9836ed6e7a38a0) |
-| `auto_reply.js` | `52ab673136e54d6e3d70d270887aadc8046e81ce09d853932f7baf45f3e28fb2` | [Check on VirusTotal](https://www.virustotal.com/gui/file/52ab673136e54d6e3d70d270887aadc8046e81ce09d853932f7baf45f3e28fb2) |
+| `auto_reply.js` | `212e685bda967905dd083443e7a87eda71c69d893d162c3db2aa8d12f10a70e6` | [Check on VirusTotal](https://www.virustotal.com/gui/file/212e685bda967905dd083443e7a87eda71c69d893d162c3db2aa8d12f10a70e6) |
 | `liked_player.js` | `af184cdf64f32cd8bda0ac739d8b9b17f462134e31bd7b970902ca040a06ca37` | [Check on VirusTotal](https://www.virustotal.com/gui/file/af184cdf64f32cd8bda0ac739d8b9b17f462134e31bd7b970902ca040a06ca37) |
 
 ---
@@ -79,8 +77,7 @@ All scripts are 100% open-source plain JavaScript / Batch:
 ### 1. Автоответчик ЛС (`Rave_AutoReply.bat`)
 - **Разбор всей истории (1000+ чатов) + новые входящие:** Отвечает на все диалоги (сначала самые свежие) и каждые 5 секунд подхватывает новые сообщения.
 - **Авто-прочтение чатов:** Отправляет официальный статус «прочитано» в Rave (работает и на обычной, и на Alpha-версии Rave).
-- **Автопринятие заявок в друзья:** Каждые 15 секунд проверяет входящие заявки в друзья и автоматически принимает их с безопасной задержкой (можно вкл/выкл клавишей `f` или в `config.json`).
-- **Мастер первого запуска:** При первом старте сам спросит твой текст автоответа, режим, авто-прочтение и автопринятие друзей, и сохранит всё в `config.json`.
+- **Мастер первого запуска:** При первом старте сам спросит твой текст автоответа, режим и авто-прочтение, и сохранит всё в `config.json`.
 - **Защита от спама и дублей:** Случайная задержка (`3–6` сек), пауза при ошибках (`30` сек) и сохранение прогресса в `replied_state.json`.
 
 **Управление (`auto_reply.js`):**
@@ -88,7 +85,6 @@ All scripts are 100% open-source plain JavaScript / Batch:
 |---|---|
 | `p` | Пауза / Продолжить |
 | `c` | Изменить текст автоответа прямо в консоли |
-| `f` | Вкл / выкл автопринятие заявок в друзья |
 | `t` | Переключить тестовый режим (`dryRun`) / боевой |
 | `r` | Перечитать `config.json` без перезапуска |
 | `q` | Сохранить прогресс и выйти |
@@ -116,7 +112,7 @@ All scripts are 100% open-source plain JavaScript / Batch:
    git clone https://github.com/ryomotik/rave-auto-reply.git
    cd rave-auto-reply
    ```
-3. Запускай **`Rave_AutoReply.bat`** (автоответчик ЛС + авто-друзья), **`Rave_LikedPlayer.bat`** (лайкнутые видео по кругу) или сразу оба одним кликом через **`Rave_Start_All.bat`**.
+3. Запускай **`Rave_AutoReply.bat`** (автоответчик ЛС), **`Rave_LikedPlayer.bat`** (лайкнутые видео по кругу) или сразу оба одним кликом через **`Rave_Start_All.bat`**.
 
 ### Безопасность и проверка SHA-256 / VirusTotal
 Все скрипты с полностью открытым исходным кодом (чистый JavaScript / Batch):
@@ -126,7 +122,7 @@ All scripts are 100% open-source plain JavaScript / Batch:
 | `Rave_AutoReply.bat` | `0e5beb3363bebd70968c34a93e168b6ed2940abc5fb6b3daaf94e8426d9d98d2` | [Проверить на VirusTotal](https://www.virustotal.com/gui/file/0e5beb3363bebd70968c34a93e168b6ed2940abc5fb6b3daaf94e8426d9d98d2) |
 | `Rave_LikedPlayer.bat` | `95776816fcbe284d702a596038ee76af4de194b17342e581b780115a04ed1e0e` | [Проверить на VirusTotal](https://www.virustotal.com/gui/file/95776816fcbe284d702a596038ee76af4de194b17342e581b780115a04ed1e0e) |
 | `Rave_Start_All.bat` | `22746bf50656945c8c7e1780323934e3e9100c1b7eb66c707e9836ed6e7a38a0` | [Проверить на VirusTotal](https://www.virustotal.com/gui/file/22746bf50656945c8c7e1780323934e3e9100c1b7eb66c707e9836ed6e7a38a0) |
-| `auto_reply.js` | `52ab673136e54d6e3d70d270887aadc8046e81ce09d853932f7baf45f3e28fb2` | [Проверить на VirusTotal](https://www.virustotal.com/gui/file/52ab673136e54d6e3d70d270887aadc8046e81ce09d853932f7baf45f3e28fb2) |
+| `auto_reply.js` | `212e685bda967905dd083443e7a87eda71c69d893d162c3db2aa8d12f10a70e6` | [Проверить на VirusTotal](https://www.virustotal.com/gui/file/212e685bda967905dd083443e7a87eda71c69d893d162c3db2aa8d12f10a70e6) |
 | `liked_player.js` | `af184cdf64f32cd8bda0ac739d8b9b17f462134e31bd7b970902ca040a06ca37` | [Проверить на VirusTotal](https://www.virustotal.com/gui/file/af184cdf64f32cd8bda0ac739d8b9b17f462134e31bd7b970902ca040a06ca37) |
 
 ---
