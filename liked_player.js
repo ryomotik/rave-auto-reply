@@ -148,16 +148,34 @@ async function getAppTarget() {
     }
 }
 
+function isRaveRunningWithDebugPort(port) {
+    try {
+        const out = execSync(
+            `powershell -NoProfile -Command "(Get-CimInstance Win32_Process -Filter \\"Name='Rave.exe'\\" | Select-Object -ExpandProperty CommandLine) -join ' '"`,
+            { encoding: 'utf-8', stdio: ['ignore', 'pipe', 'ignore'], timeout: 4000 }
+        );
+        return out.includes(`--remote-debugging-port=${port}`);
+    } catch (_) {
+        return false;
+    }
+}
+
 async function ensureConnected() {
     let target = await getAppTarget();
     if (!target) {
         if (isRaveRunning()) {
-            log('Rave запущен без порта отладки. Перезапускаю с портом ' + config.debugPort + '...');
-            try { execSync('taskkill /F /IM Rave.exe', { stdio: 'ignore' }); } catch (_) {}
-            await sleep(2000);
+            if (isRaveRunningWithDebugPort(config.debugPort)) {
+                log(`Rave уже запускается с портом ${config.debugPort}, жду готовности...`);
+            } else {
+                log('Rave запущен без порта отладки. Перезапускаю с портом ' + config.debugPort + '...');
+                try { execSync('taskkill /F /IM Rave.exe', { stdio: 'ignore' }); } catch (_) {}
+                await sleep(2000);
+                launchRave();
+            }
+        } else {
+            launchRave();
         }
-        launchRave();
-        for (let i = 0; i < 30; i++) {
+        for (let i = 0; i < 35; i++) {
             await sleep(1000);
             target = await getAppTarget();
             if (target) break;

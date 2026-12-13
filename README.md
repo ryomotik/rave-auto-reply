@@ -1,7 +1,8 @@
 # Rave DM Auto-Responder & Liked Auto-Player
 
-[![VirusTotal Rave_AutoReply.bat](https://img.shields.io/badge/VirusTotal%20Rave__AutoReply.bat-0%2F61%20Clean-brightgreen?logo=virustotal)](https://www.virustotal.com/gui/file/afb9bf5836866aa4dfdc4a04ef292fef9c7252c3055bf1a483e186be01601e35)
 [![Telegram](https://img.shields.io/badge/Telegram-%40ryomotik-26A5E4?logo=telegram)](https://t.me/ryomotik)
+[![Node.js](https://img.shields.io/badge/Node.js-22%2B-339933?logo=node.js)](https://nodejs.org/)
+[![Windows](https://img.shields.io/badge/Platform-Windows-0078D6?logo=windows)](https://rave.io/)
 
 > **Author / Автор:** Telegram **[@ryomotik](https://t.me/ryomotik)** | GitHub **[@ryomotik](https://github.com/ryomotik)**
 
@@ -56,18 +57,20 @@ A zero-dependency toolkit for **Rave Desktop** on Windows / Набор инст�
 git clone https://github.com/ryomotik/rave-auto-reply.git
 cd rave-auto-reply
 ```
-- Double-click **`Rave_AutoReply.bat`** to start the DM auto-responder.
+- Double-click **`Rave_AutoReply.bat`** to start the DM auto-responder & auto-accept friends.
 - Double-click **`Rave_LikedPlayer.bat`** to start looping your Rave liked videos in a public room.
+- Or double-click **`Rave_Start_All.bat`** to launch **both** cleanly with one click.
 
 ### Security & SHA-256 Checksums
 All scripts are 100% open-source plain JavaScript / Batch:
 
 | File | SHA-256 | VirusTotal |
 |---|---|---|
-| `Rave_AutoReply.bat` | `afb9bf5836866aa4dfdc4a04ef292fef9c7252c3055bf1a483e186be01601e35` | [0 / 61 Clean](https://www.virustotal.com/gui/file/afb9bf5836866aa4dfdc4a04ef292fef9c7252c3055bf1a483e186be01601e35) |
-| `auto_reply.js` | `709485fe13ea10a19c9b1280678bf05e7139057066847cf01bd6b2038f9d2d9b` | [Check on VirusTotal](https://www.virustotal.com/gui/file/709485fe13ea10a19c9b1280678bf05e7139057066847cf01bd6b2038f9d2d9b) |
-| `liked_player.js` | `62f7c30d86bceaafbcdf812cf6fdd94dfe9eaa8698a4763c5d065cf3df98a71c` | [Check on VirusTotal](https://www.virustotal.com/gui/file/62f7c30d86bceaafbcdf812cf6fdd94dfe9eaa8698a4763c5d065cf3df98a71c) |
-| `Rave_LikedPlayer.bat` | `6155079ae45c0ba32570589f590d9557ba9c891ef9257bb4037e77ecb4970151` | [Check on VirusTotal](https://www.virustotal.com/gui/file/6155079ae45c0ba32570589f590d9557ba9c891ef9257bb4037e77ecb4970151) |
+| `Rave_AutoReply.bat` | `0e5beb3363bebd70968c34a93e168b6ed2940abc5fb6b3daaf94e8426d9d98d2` | [Check on VirusTotal](https://www.virustotal.com/gui/file/0e5beb3363bebd70968c34a93e168b6ed2940abc5fb6b3daaf94e8426d9d98d2) |
+| `Rave_LikedPlayer.bat` | `95776816fcbe284d702a596038ee76af4de194b17342e581b780115a04ed1e0e` | [Check on VirusTotal](https://www.virustotal.com/gui/file/95776816fcbe284d702a596038ee76af4de194b17342e581b780115a04ed1e0e) |
+| `Rave_Start_All.bat` | `22746bf50656945c8c7e1780323934e3e9100c1b7eb66c707e9836ed6e7a38a0` | [Check on VirusTotal](https://www.virustotal.com/gui/file/22746bf50656945c8c7e1780323934e3e9100c1b7eb66c707e9836ed6e7a38a0) |
+| `auto_reply.js` | `52ab673136e54d6e3d70d270887aadc8046e81ce09d853932f7baf45f3e28fb2` | [Check on VirusTotal](https://www.virustotal.com/gui/file/52ab673136e54d6e3d70d270887aadc8046e81ce09d853932f7baf45f3e28fb2) |
+| `liked_player.js` | `af184cdf64f32cd8bda0ac739d8b9b17f462134e31bd7b970902ca040a06ca37` | [Check on VirusTotal](https://www.virustotal.com/gui/file/af184cdf64f32cd8bda0ac739d8b9b17f462134e31bd7b970902ca040a06ca37) |
 
 ---
 
@@ -113,17 +116,18 @@ All scripts are 100% open-source plain JavaScript / Batch:
    git clone https://github.com/ryomotik/rave-auto-reply.git
    cd rave-auto-reply
    ```
-3. Запускай **`Rave_AutoReply.bat`** (автоответчик ЛС) и/или **`Rave_LikedPlayer.bat`** (лайкнутые видео по кругу).
+3. Запускай **`Rave_AutoReply.bat`** (автоответчик ЛС + авто-друзья), **`Rave_LikedPlayer.bat`** (лайкнутые видео по кругу) или сразу оба одним кликом через **`Rave_Start_All.bat`**.
 
 ### Безопасность и проверка SHA-256 / VirusTotal
 Все скрипты с полностью открытым исходным кодом (чистый JavaScript / Batch):
 
 | Файл | SHA-256 | VirusTotal |
 |---|---|---|
-| `Rave_AutoReply.bat` | `afb9bf5836866aa4dfdc4a04ef292fef9c7252c3055bf1a483e186be01601e35` | [0 / 61 Чисто](https://www.virustotal.com/gui/file/afb9bf5836866aa4dfdc4a04ef292fef9c7252c3055bf1a483e186be01601e35) |
-| `auto_reply.js` | `709485fe13ea10a19c9b1280678bf05e7139057066847cf01bd6b2038f9d2d9b` | [Проверить на VirusTotal](https://www.virustotal.com/gui/file/709485fe13ea10a19c9b1280678bf05e7139057066847cf01bd6b2038f9d2d9b) |
-| `liked_player.js` | `62f7c30d86bceaafbcdf812cf6fdd94dfe9eaa8698a4763c5d065cf3df98a71c` | [Проверить на VirusTotal](https://www.virustotal.com/gui/file/62f7c30d86bceaafbcdf812cf6fdd94dfe9eaa8698a4763c5d065cf3df98a71c) |
-| `Rave_LikedPlayer.bat` | `6155079ae45c0ba32570589f590d9557ba9c891ef9257bb4037e77ecb4970151` | [Проверить на VirusTotal](https://www.virustotal.com/gui/file/6155079ae45c0ba32570589f590d9557ba9c891ef9257bb4037e77ecb4970151) |
+| `Rave_AutoReply.bat` | `0e5beb3363bebd70968c34a93e168b6ed2940abc5fb6b3daaf94e8426d9d98d2` | [Проверить на VirusTotal](https://www.virustotal.com/gui/file/0e5beb3363bebd70968c34a93e168b6ed2940abc5fb6b3daaf94e8426d9d98d2) |
+| `Rave_LikedPlayer.bat` | `95776816fcbe284d702a596038ee76af4de194b17342e581b780115a04ed1e0e` | [Проверить на VirusTotal](https://www.virustotal.com/gui/file/95776816fcbe284d702a596038ee76af4de194b17342e581b780115a04ed1e0e) |
+| `Rave_Start_All.bat` | `22746bf50656945c8c7e1780323934e3e9100c1b7eb66c707e9836ed6e7a38a0` | [Проверить на VirusTotal](https://www.virustotal.com/gui/file/22746bf50656945c8c7e1780323934e3e9100c1b7eb66c707e9836ed6e7a38a0) |
+| `auto_reply.js` | `52ab673136e54d6e3d70d270887aadc8046e81ce09d853932f7baf45f3e28fb2` | [Проверить на VirusTotal](https://www.virustotal.com/gui/file/52ab673136e54d6e3d70d270887aadc8046e81ce09d853932f7baf45f3e28fb2) |
+| `liked_player.js` | `af184cdf64f32cd8bda0ac739d8b9b17f462134e31bd7b970902ca040a06ca37` | [Проверить на VirusTotal](https://www.virustotal.com/gui/file/af184cdf64f32cd8bda0ac739d8b9b17f462134e31bd7b970902ca040a06ca37) |
 
 ---
 

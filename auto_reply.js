@@ -34,6 +34,7 @@ let rl = null;
 let msgIdCounter = 1;
 const pendingEval = new Map();
 let lastFriendCheckAt = 0;
+let idleLogged = false;
 
 const stats = {
     connected: false,
@@ -164,6 +165,10 @@ function log(message) {
     if (stats.recentLogs.length > 8) stats.recentLogs.shift();
     stats.lastAction = message;
     try {
+        if (fs.existsSync(LOG_PATH) && fs.statSync(LOG_PATH).size > 2 * 1024 * 1024) {
+            const tail = fs.readFileSync(LOG_PATH, 'utf-8').slice(-200000);
+            fs.writeFileSync(LOG_PATH, tail, 'utf-8');
+        }
         fs.appendFileSync(LOG_PATH, `[${new Date().toISOString()}] ${message}\n`, 'utf-8');
     } catch (_) {}
 }
@@ -209,19 +214,37 @@ async function getDmTarget() {
     }
 }
 
+function isRaveRunningWithDebugPort(port) {
+    try {
+        const out = execSync(
+            `powershell -NoProfile -Command "(Get-CimInstance Win32_Process -Filter \\"Name='Rave.exe'\\" | Select-Object -ExpandProperty CommandLine) -join ' '"`,
+            { encoding: 'utf-8', stdio: ['ignore', 'pipe', 'ignore'], timeout: 4000 }
+        );
+        return out.includes(`--remote-debugging-port=${port}`);
+    } catch (_) {
+        return false;
+    }
+}
+
 async function ensureRaveConnected() {
     let target = await getDmTarget();
     if (!target) {
         if (isRaveRunning()) {
-            log('Rave запущен без порта отладки. Перезапускаю с портом ' + config.debugPort + '...');
-            try {
-                execSync('taskkill /F /IM Rave.exe', { stdio: 'ignore' });
-            } catch (_) {}
-            await sleep(2000);
+            if (isRaveRunningWithDebugPort(config.debugPort)) {
+                log(`Rave уже запускается с портом ${config.debugPort}, жду готовности...`);
+            } else {
+                log('Rave запущен без порта отладки. Перезапускаю с портом ' + config.debugPort + '...');
+                try {
+                    execSync('taskkill /F /IM Rave.exe', { stdio: 'ignore' });
+                } catch (_) {}
+                await sleep(2000);
+                launchRave();
+            }
+        } else {
+            launchRave();
         }
-        launchRave();
 
-        for (let i = 0; i < 30; i++) {
+        for (let i = 0; i < 35; i++) {
             await sleep(1000);
             target = await getDmTarget();
             if (target) break;
@@ -855,15 +878,19 @@ async function mainLoop() {
             }
 
             if (candidates.length === 0) {
-                log('Все диалоги обработаны! Жду новые сообщения...');
-                renderUI();
+                if (!idleLogged) {
+                    log('Все диалоги обработаны! Жду новые сообщения и заявки...');
+                    idleLogged = true;
+                    renderUI();
+                }
                 await sleep(config.pollIntervalMs);
                 continue;
             }
+            idleLogged = false;
 
             const batch = candidates.slice(0, 10);
             for (const item of batch) {
-                if (!running || paused) break;
+                if (!running || paused || !stats.connected) break;
 
                 if (config.dryRun) {
                     log(`[ТЕСТ] Ответил бы -> ${item.oppName} (${item.threadId.slice(0, 8)}...)`);
@@ -892,6 +919,13 @@ async function mainLoop() {
                     await sleep(waitMs);
                 } catch (sendErr) {
                     stats.errors++;
+                    const isDisconnect = !stats.connected || /WebSocket|подключения к Rave/i.test(sendErr.message);
+                    if (isDisconnect) {
+                        stats.connected = false;
+                        log(`[Связь потеряна]: ${sendErr.message}. Переподключаюсь...`);
+                        renderUI();
+                        break;
+                    }
                     log(`[Ошибка отправки -> ${item.oppName}]: ${sendErr.message}. Пауза ${Math.round(config.errorBackoffMs / 1000)}с...`);
                     renderUI();
                     await sleep(config.errorBackoffMs);
