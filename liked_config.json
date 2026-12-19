@@ -7,7 +7,7 @@
   "publicRoom": true,
   "debugPort": 9229,
   "maxPages": 10,
-  "pollIntervalMs": 5000,
+  "pollIntervalMs": 2500,
   "autoResume": true,
   "minVideoPlaySec": 15,
   "profileDir": "",

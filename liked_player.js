@@ -32,7 +32,9 @@ let running = true;
 let startedAt = 0;
 let lastSwitchAt = 0;
 let prevMeshVideoUrl = null;
+let confirmedMeshVideoUrl = null;
 let videoConfirmedStarted = false;
+let maxObservedTime = 0;
 let lastChatTimerAt = 0;
 let chatMsgIndex = 0;
 let knownRoomId = null;
@@ -596,18 +598,24 @@ async function playItemAt(index) {
     const item = playlist[currentIndex];
     startedAt = Date.now();
     lastSwitchAt = Date.now();
+    confirmedMeshVideoUrl = null;
     videoConfirmedStarted = false;
+    maxObservedTime = 0;
     state.currentTime = 0;
-    state.duration = item.durationSec || config.defaultFallbackDurationSec;
+    state.duration = item.durationSec || 0;
 
     if (cliDryRun) {
         log(`[ТЕСТ] Включил бы #${currentIndex + 1}: ${item.title.slice(0, 45)}`);
         return;
     }
 
-    // Snapshot previous meshStateVideoUrl so checkPlayback doesn't confuse the OLD video's end with the NEW video
+    // Snapshot previous meshStateVideoUrl and reset in-page ended flag
     try {
-        prevMeshVideoUrl = await evalInApp(`window.__raveLikedPlayer?.store?.getState()?.mesh?.meshStateVideoUrl || null`, 3000);
+        prevMeshVideoUrl = await evalInApp(`(() => {
+            window.__ravePlayerEndedAt = 0;
+            window.__ravePlayerEndedUrl = null;
+            return window.__raveLikedPlayer?.store?.getState()?.mesh?.meshStateVideoUrl || null;
+        })()`, 3000);
     } catch (_) { prevMeshVideoUrl = null; }
 
     const safeUrl = JSON.stringify(item.url);
@@ -986,28 +994,55 @@ async function checkPlayback() {
     const now = Date.now();
     const elapsedSec = Math.floor((now - startedAt) / 1000);
 
-    if ((now - lastSwitchAt) < (config.minVideoPlaySec * 1000)) {
-        state.currentTime = elapsedSec;
-        return;
-    }
-
     try {
         const info = await evalInApp(`(() => {
             const st = window.__raveLikedPlayer?.store?.getState();
-            const meshId = st?.mesh?.meshId || null;
-            const meshVideoUrl = st?.mesh?.meshStateVideoUrl || null;
-            const pos = st?.mesh?.meshStatePosition || 0;
-            const status = st?.mesh?.meshStateStatus || 'UNKNOWN';
-            const meta = st?.mesh?.currentVideoMetadata || null;
-            const metaTitle = meta?.title || null;
-            const metaDur = meta?.duration || meta?.durationSec || meta?.durationPT || 0;
+            const m = st?.mesh || {};
+            const meshId = m.meshId || null;
+            const meshVideoUrl = m.meshStateVideoUrl || null;
+            const status = m.meshStateStatus || 'UNKNOWN';
+            const speed = Number(m.meshStatePlaybackSpeed) || 1;
+            const meta = m.currentVideoMetadata || null;
+            const cm = meta?.contentMetadata || null;
+            const rd = meta?.resource?.data || null;
+            const metaTitle = cm?.displayTitle || cm?.title || rd?.title || meta?.title || null;
+            const metaDur = cm?.durationPT || rd?.duration || meta?.duration || 0;
+            const metaWebUrl = cm?.url || rd?.url || null;
 
-            const realVideo = [...document.querySelectorAll('video')].find(v => {
-                const src = (v.currentSrc || v.src || '').toLowerCase();
-                if (v.loop) return false;
-                if (src.includes('resources/videos/') || src.includes('app.asar') || src.includes('lines_diagonal') || src.includes('bokeh')) return false;
-                return !isNaN(v.duration) && v.duration > 5;
-            });
+            // Compute live synced mesh position (meshStatePosition only updates on state change!)
+            let liveMeshPos = Number(m.meshStatePosition) || 0;
+            if (status === 'PLAYING' && m.meshStateTime > 0) {
+                const dt = (Date.now() / 1000) - Number(m.meshStateTime);
+                if (dt > 0 && dt < 36000) liveMeshPos += dt * speed;
+            }
+
+            // Primary: Rave's direct foregroundVideoElement reference (100% exact player element!)
+            let realVideo = m.foregroundVideoElement;
+            if (!realVideo || realVideo.tagName !== 'VIDEO' || isNaN(realVideo.duration) || realVideo.duration <= 5) {
+                realVideo = document.querySelector('video.video-js');
+            }
+            if (!realVideo || isNaN(realVideo.duration) || realVideo.duration <= 5) {
+                realVideo = [...document.querySelectorAll('video')].find(v => {
+                    const src = (v.currentSrc || v.src || '').toLowerCase();
+                    if (v.loop) return false;
+                    if (src.includes('resources/videos/') || src.includes('app.asar') || src.includes('lines_diagonal') || src.includes('bokeh')) return false;
+                    if (String(v.className || '').includes('background-mirror')) return false;
+                    return !isNaN(v.duration) && v.duration > 5;
+                }) || null;
+            }
+
+            // Attach a one-time 'ended' listener directly on the real <video> so we NEVER miss an ending even if Rave immediately rewinds to 0!
+            if (realVideo && !realVideo.__raveEndHooked) {
+                realVideo.__raveEndHooked = true;
+                realVideo.addEventListener('ended', () => {
+                    window.__ravePlayerEndedAt = Date.now();
+                    window.__ravePlayerEndedUrl = window.__raveLikedPlayer?.store?.getState()?.mesh?.meshStateVideoUrl || 'ended';
+                });
+            }
+
+            const endedEventAt = window.__ravePlayerEndedAt || 0;
+            const endedEventUrl = window.__ravePlayerEndedUrl || null;
+
             if (realVideo) {
                 return {
                     source: 'video',
@@ -1016,10 +1051,14 @@ async function checkPlayback() {
                     status,
                     metaTitle,
                     metaDur,
+                    metaWebUrl,
+                    endedEventAt,
+                    endedEventUrl,
                     currentTime: Math.round(realVideo.currentTime || 0),
                     duration: Math.round(realVideo.duration || 0),
                     ended: !!realVideo.ended,
-                    paused: !!realVideo.paused
+                    paused: !!realVideo.paused,
+                    liveMeshPos: Math.round(liveMeshPos)
                 };
             }
             return {
@@ -1029,73 +1068,121 @@ async function checkPlayback() {
                 status,
                 metaTitle,
                 metaDur,
-                currentTime: Math.round(pos || 0),
+                metaWebUrl,
+                endedEventAt,
+                endedEventUrl,
+                currentTime: Math.round(liveMeshPos),
                 duration: 0,
                 ended: false,
-                paused: status === 'PAUSED'
+                paused: status === 'PAUSED' || status === 'WAIT',
+                liveMeshPos: Math.round(liveMeshPos)
             };
         })()`, 5000);
 
         if (info?.meshId) state.meshId = info.meshId;
 
-        // Confirm the new video actually took over before trusting end-of-video signals
+        const isPastMinPlay = (now - lastSwitchAt) >= (config.minVideoPlaySec * 1000);
+
+        // Detect when our requested video actually took over in Rave
         if (info) {
-            const urlChanged = !!(info.meshVideoUrl && info.meshVideoUrl !== 'UNKNOWN' && info.meshVideoUrl !== prevMeshVideoUrl);
-            if (urlChanged || (info.currentTime >= 0 && info.currentTime < 30)) {
+            const urlChangedFromPrev = !!(info.meshVideoUrl && info.meshVideoUrl !== 'UNKNOWN' && info.meshVideoUrl !== prevMeshVideoUrl);
+            const webUrlMatches = !!(info.metaWebUrl && item.url && (
+                info.metaWebUrl === item.url ||
+                (item.url.includes('viewkey=') && info.metaWebUrl.includes(item.url.split('viewkey=')[1].split('&')[0])) ||
+                (item.url.includes('v=') && info.metaWebUrl.includes(item.url.split('v=')[1].split('&')[0]))
+            ));
+            if (!videoConfirmedStarted && (urlChangedFromPrev || webUrlMatches || (info.source === 'video' && info.currentTime >= 0 && info.currentTime < 30 && elapsedSec >= 4))) {
                 videoConfirmedStarted = true;
+                confirmedMeshVideoUrl = info.meshVideoUrl;
             }
         }
 
-        // Hydrate real title & duration for external URLs from Rave metadata (only after new video confirmed)
-        if (videoConfirmedStarted) {
-            if (info?.metaTitle && item.title === item.url) {
+        // Always keep console UI title & timer 100% synced with Rave's real player!
+        if (info) {
+            if (info.metaTitle && (item.title === item.url || videoConfirmedStarted)) {
                 item.title = info.metaTitle;
             }
-            const parsedMetaDur = parseIsoDuration(info?.metaDur);
-            if (parsedMetaDur > 10 && (!item.durationSec || item.durationSec <= 0)) {
-                item.durationSec = parsedMetaDur;
+            const parsedMetaDur = parseIsoDuration(info.metaDur);
+            if (info.source === 'video' && info.duration > 5) {
+                state.currentTime = info.currentTime;
+                state.duration = info.duration;
+                state.videoPaused = info.paused;
+                if (videoConfirmedStarted) {
+                    item.durationSec = info.duration;
+                    if (info.currentTime > maxObservedTime) maxObservedTime = info.currentTime;
+                }
+            } else {
+                const dur = parsedMetaDur > 5 ? parsedMetaDur : (item.durationSec || 0);
+                if (dur > 5) {
+                    state.duration = dur;
+                    if (videoConfirmedStarted && !item.durationSec) item.durationSec = dur;
+                }
+                if (info.currentTime >= 0) {
+                    state.currentTime = info.currentTime;
+                    if (videoConfirmedStarted && info.currentTime > maxObservedTime) maxObservedTime = info.currentTime;
+                }
             }
         }
 
-        if (info && info.source === 'video' && videoConfirmedStarted) {
-            state.currentTime = info.currentTime;
-            if (info.duration > 0) {
-                state.duration = info.duration;
-                if (!item.durationSec) item.durationSec = info.duration;
-            }
-            state.videoPaused = info.paused;
+        if (!isPastMinPlay) return;
 
-            if (info.ended || (info.duration > 10 && info.currentTime >= info.duration - 3)) {
-                log('Видео завершилось -> переключаю на следующее...');
+        // === END-OF-VIDEO DETECTION (4 synchronized triggers) ===
+        if (info && videoConfirmedStarted) {
+            const realDur = state.duration || item.durationSec || 0;
+
+            // Trigger 1: Native HTML5 <video> 'ended' event fired after we started this video!
+            if (info.endedEventAt && info.endedEventAt > lastSwitchAt + 5000) {
+                log('Видео завершилось (событие ended) -> следующее...');
                 await playItemAt(currentIndex + 1);
                 return;
             }
-            if (info.paused && config.autoResume && info.currentTime > 0) {
+
+            // Trigger 2: <video> is ended or within 4 seconds of its exact real duration
+            if (info.source === 'video' && (info.ended || (info.duration > 10 && info.currentTime >= info.duration - 4))) {
+                log(`Видео дошло до конца (${formatTime(info.currentTime)}/${formatTime(info.duration)}) -> следующее...`);
+                await playItemAt(currentIndex + 1);
+                return;
+            }
+
+            // Trigger 3: Rave rewound video back to 0:00 (WAIT/PAUSED) right after reaching near the end!
+            if (realDur > 25 && maxObservedTime >= realDur - 20 && info.currentTime <= 5) {
+                log('Видео завершилось и сбросилось в 00:00 -> следующее...');
+                await playItemAt(currentIndex + 1);
+                return;
+            }
+
+            // Trigger 4: Rave auto-advanced to a random recommendation after our video ended!
+            if (confirmedMeshVideoUrl && info.meshVideoUrl && info.meshVideoUrl !== 'UNKNOWN' && info.meshVideoUrl !== confirmedMeshVideoUrl) {
+                log('Rave переключил видео (конец трека) -> включаю следующее из списка...');
+                await playItemAt(currentIndex + 1);
+                return;
+            }
+
+            // Trigger 5: Live mesh position reached end of exact metadata duration
+            if (info.source === 'mesh' && realDur > 10 && info.currentTime >= realDur - 3) {
+                log('Видео дошло до конца (mesh sync) -> следующее...');
+                await playItemAt(currentIndex + 1);
+                return;
+            }
+
+            // Auto-resume if stuck paused mid-video (NOT when WAIT/0:00 after finish)
+            if (info.source === 'video' && info.paused && config.autoResume && info.currentTime > 2 && info.currentTime < info.duration - 5) {
                 await evalInApp(`(() => {
-                    const v = [...document.querySelectorAll('video')].find(v => !v.loop && !(v.currentSrc || v.src || '').includes('app.asar'));
+                    const v = window.__raveLikedPlayer?.store?.getState()?.mesh?.foregroundVideoElement || document.querySelector('video.video-js');
                     if (v) v.play().catch(()=>{});
                 })()`, 3000);
             }
             return;
         }
-
-        const effectiveDur = item.durationSec || config.defaultFallbackDurationSec || 900;
-        if (info && info.meshId && info.currentTime > 0 && videoConfirmedStarted) {
-            state.currentTime = info.currentTime;
-            state.duration = effectiveDur;
-            if (effectiveDur > 10 && info.currentTime >= effectiveDur - 3) {
-                log('Видео дошло до конца (mesh position) -> следующее...');
-                await playItemAt(currentIndex + 1);
-            }
-            return;
-        }
     } catch (_) {}
 
+    // Fallback ONLY if no video player element was accessible at all
+    if ((now - lastSwitchAt) < (config.minVideoPlaySec * 1000)) return;
     const effectiveDur = item.durationSec || config.defaultFallbackDurationSec || 900;
     state.currentTime = elapsedSec;
     state.duration = effectiveDur;
-    if (elapsedSec >= effectiveDur + 5) {
-        log('Таймер видео истёк -> следующее видео...');
+    if (elapsedSec >= effectiveDur + 10) {
+        log('Таймер видео истёк (fallback) -> следующее видео...');
         await playItemAt(currentIndex + 1);
     }
 }
