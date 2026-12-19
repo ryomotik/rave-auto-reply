@@ -70,7 +70,7 @@ All scripts are 100% open-source plain JavaScript / Batch:
 |---|---|---|
 | `Rave_AutoReply.bat` | `0e5beb3363bebd70968c34a93e168b6ed2940abc5fb6b3daaf94e8426d9d98d2` | [Check on VirusTotal](https://www.virustotal.com/gui/file/0e5beb3363bebd70968c34a93e168b6ed2940abc5fb6b3daaf94e8426d9d98d2) |
 | `Rave_LikedPlayer.bat` | `95776816fcbe284d702a596038ee76af4de194b17342e581b780115a04ed1e0e` | [Check on VirusTotal](https://www.virustotal.com/gui/file/95776816fcbe284d702a596038ee76af4de194b17342e581b780115a04ed1e0e) |
-| `Rave_Start_All.bat` | `22746bf50656945c8c7e1780323934e3e9100c1b7eb66c707e9836ed6e7a38a0` | [Check on VirusTotal](https://www.virustotal.com/gui/file/22746bf50656945c8c7e1780323934e3e9100c1b7eb66c707e9836ed6e7a38a0) |
+| `Rave_Start_All.bat` | `3cea02dd4147b7cf19bf8e8aa913dfeba05ab23508c01b80a154c83da51b8bbb` | [Check on VirusTotal](https://www.virustotal.com/gui/file/3cea02dd4147b7cf19bf8e8aa913dfeba05ab23508c01b80a154c83da51b8bbb) |
 | `auto_reply.js` | `58518f070f3db2c3e66915e4743fd6303bf1d3fd85ddd0eb1d20b20ed5a3ca2b` | [Check on VirusTotal](https://www.virustotal.com/gui/file/58518f070f3db2c3e66915e4743fd6303bf1d3fd85ddd0eb1d20b20ed5a3ca2b) |
 | `liked_player.js` | `ddc80df26f656cc11d854325a43cd095c109e1c03133982e2a5b07c97dee0c5d` | [Check on VirusTotal](https://www.virustotal.com/gui/file/ddc80df26f656cc11d854325a43cd095c109e1c03133982e2a5b07c97dee0c5d) |
 
@@ -129,7 +129,7 @@ All scripts are 100% open-source plain JavaScript / Batch:
 |---|---|---|
 | `Rave_AutoReply.bat` | `0e5beb3363bebd70968c34a93e168b6ed2940abc5fb6b3daaf94e8426d9d98d2` | [Проверить на VirusTotal](https://www.virustotal.com/gui/file/0e5beb3363bebd70968c34a93e168b6ed2940abc5fb6b3daaf94e8426d9d98d2) |
 | `Rave_LikedPlayer.bat` | `95776816fcbe284d702a596038ee76af4de194b17342e581b780115a04ed1e0e` | [Проверить на VirusTotal](https://www.virustotal.com/gui/file/95776816fcbe284d702a596038ee76af4de194b17342e581b780115a04ed1e0e) |
-| `Rave_Start_All.bat` | `22746bf50656945c8c7e1780323934e3e9100c1b7eb66c707e9836ed6e7a38a0` | [Проверить на VirusTotal](https://www.virustotal.com/gui/file/22746bf50656945c8c7e1780323934e3e9100c1b7eb66c707e9836ed6e7a38a0) |
+| `Rave_Start_All.bat` | `3cea02dd4147b7cf19bf8e8aa913dfeba05ab23508c01b80a154c83da51b8bbb` | [Проверить на VirusTotal](https://www.virustotal.com/gui/file/3cea02dd4147b7cf19bf8e8aa913dfeba05ab23508c01b80a154c83da51b8bbb) |
 | `auto_reply.js` | `58518f070f3db2c3e66915e4743fd6303bf1d3fd85ddd0eb1d20b20ed5a3ca2b` | [Проверить на VirusTotal](https://www.virustotal.com/gui/file/58518f070f3db2c3e66915e4743fd6303bf1d3fd85ddd0eb1d20b20ed5a3ca2b) |
 | `liked_player.js` | `ddc80df26f656cc11d854325a43cd095c109e1c03133982e2a5b07c97dee0c5d` | [Проверить на VirusTotal](https://www.virustotal.com/gui/file/ddc80df26f656cc11d854325a43cd095c109e1c03133982e2a5b07c97dee0c5d) |
 
