@@ -72,7 +72,7 @@ All scripts are 100% open-source plain JavaScript / Batch:
 | `Rave_LikedPlayer.bat` | `95776816fcbe284d702a596038ee76af4de194b17342e581b780115a04ed1e0e` | [Check on VirusTotal](https://www.virustotal.com/gui/file/95776816fcbe284d702a596038ee76af4de194b17342e581b780115a04ed1e0e) |
 | `Rave_Start_All.bat` | `3cea02dd4147b7cf19bf8e8aa913dfeba05ab23508c01b80a154c83da51b8bbb` | [Check on VirusTotal](https://www.virustotal.com/gui/file/3cea02dd4147b7cf19bf8e8aa913dfeba05ab23508c01b80a154c83da51b8bbb) |
 | `auto_reply.js` | `58518f070f3db2c3e66915e4743fd6303bf1d3fd85ddd0eb1d20b20ed5a3ca2b` | [Check on VirusTotal](https://www.virustotal.com/gui/file/58518f070f3db2c3e66915e4743fd6303bf1d3fd85ddd0eb1d20b20ed5a3ca2b) |
-| `liked_player.js` | `571ca318b375d8b89c166eb50eff9f275d1996445360d99ab6be700eb4cb9804` | [Check on VirusTotal](https://www.virustotal.com/gui/file/571ca318b375d8b89c166eb50eff9f275d1996445360d99ab6be700eb4cb9804) |
+| `liked_player.js` | `34a6ffb68a1a3e77b9b4096ddfd88d16c433ea54246aa48b48416fc5ba2a8b29` | [Check on VirusTotal](https://www.virustotal.com/gui/file/34a6ffb68a1a3e77b9b4096ddfd88d16c433ea54246aa48b48416fc5ba2a8b29) |
 
 ---
 
@@ -131,7 +131,7 @@ All scripts are 100% open-source plain JavaScript / Batch:
 | `Rave_LikedPlayer.bat` | `95776816fcbe284d702a596038ee76af4de194b17342e581b780115a04ed1e0e` | [Проверить на VirusTotal](https://www.virustotal.com/gui/file/95776816fcbe284d702a596038ee76af4de194b17342e581b780115a04ed1e0e) |
 | `Rave_Start_All.bat` | `3cea02dd4147b7cf19bf8e8aa913dfeba05ab23508c01b80a154c83da51b8bbb` | [Проверить на VirusTotal](https://www.virustotal.com/gui/file/3cea02dd4147b7cf19bf8e8aa913dfeba05ab23508c01b80a154c83da51b8bbb) |
 | `auto_reply.js` | `58518f070f3db2c3e66915e4743fd6303bf1d3fd85ddd0eb1d20b20ed5a3ca2b` | [Проверить на VirusTotal](https://www.virustotal.com/gui/file/58518f070f3db2c3e66915e4743fd6303bf1d3fd85ddd0eb1d20b20ed5a3ca2b) |
-| `liked_player.js` | `571ca318b375d8b89c166eb50eff9f275d1996445360d99ab6be700eb4cb9804` | [Проверить на VirusTotal](https://www.virustotal.com/gui/file/571ca318b375d8b89c166eb50eff9f275d1996445360d99ab6be700eb4cb9804) |
+| `liked_player.js` | `34a6ffb68a1a3e77b9b4096ddfd88d16c433ea54246aa48b48416fc5ba2a8b29` | [Проверить на VirusTotal](https://www.virustotal.com/gui/file/34a6ffb68a1a3e77b9b4096ddfd88d16c433ea54246aa48b48416fc5ba2a8b29) |
 
 ---
 

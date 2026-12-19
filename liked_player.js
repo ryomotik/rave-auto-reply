@@ -241,7 +241,7 @@ async function expandPornhubPlaylistViaWebview(playlistUrl, maxPages = 60) {
                     try { wv.remove(); } catch (_) {}
                     resolve(val);
                 };
-                const timer = setTimeout(() => done(null), 55000);
+                const timer = setTimeout(() => done(null), 90000);
                 wv.addEventListener('did-fail-load', (e) => {
                     if (e && e.isMainFrame && e.errorCode !== -3) done(null);
                 });
@@ -288,16 +288,21 @@ async function expandPornhubPlaylistViaWebview(playlistUrl, maxPages = 60) {
                                                 await new Promise(res => setTimeout(res, 1500 * (attempt + 1)));
                                                 continue;
                                             }
-                                            return await r.text();
+                                            const txt = await r.text();
+                                            if ((!txt || txt.length < 50) && totalDeclared > items.length + 40 && attempt < 2) {
+                                                await new Promise(res => setTimeout(res, 1500 * (attempt + 1)));
+                                                continue;
+                                            }
+                                            return txt;
                                         } catch (_) {
                                             await new Promise(res => setTimeout(res, 1000));
                                         }
                                     }
                                     return '';
                                 };
-                                while (p <= ${limit} && emptyStreak < 2) {
+                                while (p <= ${limit} && emptyStreak < 3) {
                                     const batch = [];
-                                    for (let k = 0; k < 3 && p <= ${limit}; k++, p++) batch.push(p);
+                                    for (let k = 0; k < 2 && p <= ${limit}; k++, p++) batch.push(p);
                                     const texts = await Promise.all(batch.map(fetchPage));
                                     for (const t of texts) {
                                         if (!t || t.length < 50) { emptyStreak++; continue; }
@@ -305,7 +310,7 @@ async function expandPornhubPlaylistViaWebview(playlistUrl, maxPages = 60) {
                                         if (added === 0) emptyStreak++;
                                         else emptyStreak = 0;
                                     }
-                                    if (emptyStreak < 2) await new Promise(r => setTimeout(r, 250));
+                                    if (emptyStreak < 3) await new Promise(r => setTimeout(r, 350));
                                 }
                             }
                             return { totalDeclared, urls: items };
@@ -318,7 +323,7 @@ async function expandPornhubPlaylistViaWebview(playlistUrl, maxPages = 60) {
                 wv.src = ${safeUrl};
                 document.body.appendChild(wv);
             });
-        })()`, 60000);
+        })()`, 95000);
         if (res && Array.isArray(res.urls) && res.urls.length > 0) {
             return res;
         }
@@ -326,8 +331,34 @@ async function expandPornhubPlaylistViaWebview(playlistUrl, maxPages = 60) {
     return null;
 }
 
-// Universal playlist expander: YouTube + Pornhub (all pages!) + XVideos/XNXX + XHamster + SpankBang + VK + generic HTML playlists
-async function expandPlaylistUrl(url) {
+const PLAYLIST_CACHE_PATH = path.join(APP_DIR, 'playlist_cache.json');
+
+function readPlaylistCache(url) {
+    try {
+        if (!fs.existsSync(PLAYLIST_CACHE_PATH)) return null;
+        const db = JSON.parse(fs.readFileSync(PLAYLIST_CACHE_PATH, 'utf-8'));
+        const entry = db?.[url];
+        if (!entry || !Array.isArray(entry.urls) || entry.urls.length === 0) return null;
+        if (Date.now() - (entry.savedAt || 0) > 24 * 3600 * 1000) return null;
+        return entry;
+    } catch (_) {
+        return null;
+    }
+}
+
+function writePlaylistCache(url, urls, totalDeclared = 0) {
+    try {
+        let db = {};
+        if (fs.existsSync(PLAYLIST_CACHE_PATH)) {
+            try { db = JSON.parse(fs.readFileSync(PLAYLIST_CACHE_PATH, 'utf-8')) || {}; } catch (_) {}
+        }
+        db[url] = { savedAt: Date.now(), totalDeclared, urls };
+        fs.writeFileSync(PLAYLIST_CACHE_PATH, JSON.stringify(db), 'utf-8');
+    } catch (_) {}
+}
+
+// Universal playlist expander: YouTube + Pornhub (all pages + local cache!) + XVideos/XNXX + XHamster + SpankBang + VK + generic HTML playlists
+async function expandPlaylistUrl(url, forceRefresh = false) {
     const cleanUrl = String(url || '').trim();
     if (!cleanUrl) return [];
 
@@ -357,11 +388,26 @@ async function expandPlaylistUrl(url) {
     }
 
     try {
-        // Fast full-pagination path for Pornhub playlists (loads all pages via viewChunked, not just page 1!)
+        // Fast full-pagination path for Pornhub playlists (with 24h local cache so launches are instant and 100% consistent!)
         if (host.includes('pornhub.')) {
+            if (!forceRefresh) {
+                const cached = readPlaylistCache(cleanUrl);
+                if (cached) {
+                    const items = cached.urls.map(u => ({
+                        url: u,
+                        title: u,
+                        durationSec: 0,
+                        provider: 'pornhub',
+                        isExternal: true
+                    }));
+                    log(`Плейлист из кэша (pornhub): ${items.length}${cached.totalDeclared ? '/' + cached.totalDeclared : ''} видео`);
+                    return items;
+                }
+            }
             log('Загружаю все страницы плейлиста Pornhub...');
             const phData = await expandPornhubPlaylistViaWebview(cleanUrl, config.maxPlaylistPages || 60);
             if (phData && phData.urls.length > 0) {
+                writePlaylistCache(cleanUrl, phData.urls, phData.totalDeclared || 0);
                 const items = phData.urls.map(u => ({
                     url: u,
                     title: u,
@@ -401,11 +447,19 @@ async function expandPlaylistUrl(url) {
                 addFound(`https://www.youtube.com/watch?v=${m[1]}`);
             }
         } else if (host.includes('pornhub.')) {
-            // Matches /view_video.php?viewkey=XXXX even when followed by &pkey=... or &amp;pkey=...
-            const re = /view_video\.php\?viewkey=([a-zA-Z0-9]+)/gi;
+            // Strictly prefer playlist items (&pkey=...) inside #videoPlaylist so sidebar recommendations never leak in!
+            const plIdx = html.indexOf('id="videoPlaylist"');
+            const scope = plIdx !== -1 ? html.slice(plIdx, plIdx + 250000) : html;
+            const reStrict = /view_video\.php\?viewkey=([a-zA-Z0-9]+)(?:&amp;|&)pkey=/gi;
             let m;
-            while ((m = re.exec(html)) !== null) {
+            while ((m = reStrict.exec(scope)) !== null) {
                 addFound(`https://www.pornhub.com/view_video.php?viewkey=${m[1]}`);
+            }
+            if (foundUrls.length === 0) {
+                const re = /view_video\.php\?viewkey=([a-zA-Z0-9]+)/gi;
+                while ((m = re.exec(scope)) !== null) {
+                    addFound(`https://www.pornhub.com/view_video.php?viewkey=${m[1]}`);
+                }
             }
         } else if (host.includes('xvideos.') || host.includes('xnxx.')) {
             const re = /href="(\/video[a-zA-Z0-9._-]+\/[^"'\s?#]+)"/gi;
@@ -454,7 +508,7 @@ async function expandPlaylistUrl(url) {
     }];
 }
 
-async function loadCustomPlaylist() {
+async function loadCustomPlaylist(forceRefresh = false) {
     const filePath = ensurePlaylistFile();
     const lines = fs.readFileSync(filePath, 'utf-8').split(/\r?\n/);
     const items = [];
@@ -467,7 +521,7 @@ async function loadCustomPlaylist() {
         const url = parts[0];
         const customDur = parts.length > 1 ? parseInt(parts[1], 10) : 0;
 
-        const expanded = await expandPlaylistUrl(url);
+        const expanded = await expandPlaylistUrl(url, forceRefresh);
         for (const it of expanded) {
             if (!seen.has(it.url)) {
                 seen.add(it.url);
@@ -766,9 +820,9 @@ async function loadRaveLiked() {
     return playlist;
 }
 
-async function loadActiveSource() {
+async function loadActiveSource(forceRefresh = false) {
     if (config.source === 'playlist') {
-        return await loadCustomPlaylist();
+        return await loadCustomPlaylist(forceRefresh);
     }
     return await loadRaveLiked();
 }
@@ -967,6 +1021,14 @@ async function _playItemAtImpl(index, opts = {}) {
                             skipped = true;
                         } else if (!voteOk && stillOnOldVideo) {
                             return { method: 'failed', reason: 'video-unavailable', meshId: mNow.meshId || null, status: statusNow || null };
+                        }
+                    }
+
+                    // When starting from the lobby (!wasInMesh), Rave takes 1-4s to finish room creation and set meshId!
+                    if (!wasInMesh) {
+                        for (let i = 0; i < 24; i++) {
+                            if (store.getState()?.mesh?.meshId) break;
+                            await new Promise(r => setTimeout(r, 250));
                         }
                     }
 
@@ -1750,7 +1812,7 @@ function setupConsole() {
                 saveConfig();
                 currentIndex = -1;
                 try {
-                    await loadCustomPlaylist();
+                    await loadCustomPlaylist(true);
                     if (playlist.length > 0) await playItemAt(0);
                 } catch (e) {
                     log('Ошибка загрузки плейлиста: ' + e.message);
@@ -1765,7 +1827,7 @@ function setupConsole() {
             log(ok ? `[Чат вручную] ${msg.slice(0, 50)}` : '[Чат] Комната ещё не открыта.');
         } else if (cmd === 'r' || cmd === 'к') {
             config = loadConfig();
-            try { await loadActiveSource(); } catch (e) { log('Ошибка: ' + e.message); }
+            try { await loadActiveSource(true); } catch (e) { log('Ошибка: ' + e.message); }
         } else if (cmd === 'q' || cmd === 'й') {
             running = false;
             process.exit(0);
