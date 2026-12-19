@@ -31,6 +31,8 @@ let paused = false;
 let running = true;
 let startedAt = 0;
 let lastSwitchAt = 0;
+let prevMeshVideoUrl = null;
+let videoConfirmedStarted = false;
 let lastChatTimerAt = 0;
 let chatMsgIndex = 0;
 let knownRoomId = null;
@@ -151,8 +153,14 @@ function shuffleArray(arr) {
 
 function detectProvider(url) {
     try {
-        const host = new URL(url).hostname.replace(/^www\./i, '').toLowerCase();
+        const host = new URL(url).hostname.replace(/^(?:www|m|rt|ru|en|es|fr|de|it|pt|pl|jp)\./i, '').toLowerCase();
         if (host.includes('youtube.com') || host === 'youtu.be') return 'youtube';
+        if (host.includes('pornhub.')) return 'pornhub';
+        if (host.includes('xhamster.')) return 'xhamster';
+        if (host.includes('xvideos.')) return 'xvideos';
+        if (host.includes('xnxx.')) return 'xnxx';
+        if (host.includes('spankbang.')) return 'spankbang';
+        if (host.includes('tnaflix.')) return 'tnaflix';
         if (host.includes('vk.com') || host.includes('vkvideo.ru')) return 'vk';
         if (host.includes('rutube.ru')) return 'rutube';
         if (host.includes('wemesh.ca')) return 'rave';
@@ -160,6 +168,29 @@ function detectProvider(url) {
     } catch (_) {
         return 'web';
     }
+}
+
+// Fetch page HTML through Rave's Electron renderer first (uses system/VPN proxy & cookies!), fallback to Node fetch
+async function fetchHtmlSmart(targetUrl) {
+    if (state.connected && ws && ws.readyState === WebSocket.OPEN) {
+        try {
+            const safeUrl = JSON.stringify(targetUrl);
+            const html = await evalInApp(`(async () => {
+                const r = await fetch(${safeUrl}, { signal: AbortSignal.timeout(12000) });
+                return await r.text();
+            })()`, 15000);
+            if (typeof html === 'string' && html.length > 200) return html;
+        } catch (_) {}
+    }
+    const resp = await fetch(targetUrl, {
+        headers: {
+            'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
+            'Accept-Language': 'ru-RU,ru;q=0.9,en-US;q=0.8,en;q=0.7',
+            'Cookie': 'age_verified=1; accessAgeDisclaimerPH=1; accessAgeDisclaimerUK=1'
+        },
+        signal: AbortSignal.timeout(12000)
+    });
+    return await resp.text();
 }
 
 // Universal playlist expander: YouTube + Pornhub + XVideos/XNXX + XHamster + SpankBang + VK + generic HTML playlists
@@ -193,15 +224,7 @@ async function expandPlaylistUrl(url) {
     }
 
     try {
-        const resp = await fetch(cleanUrl, {
-            headers: {
-                'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
-                'Accept-Language': 'ru-RU,ru;q=0.9,en-US;q=0.8,en;q=0.7',
-                'Cookie': 'age_verified=1; accessAgeDisclaimerPH=1; accessAgeDisclaimerUK=1'
-            },
-            signal: AbortSignal.timeout(12000)
-        });
-        const html = await resp.text();
+        const html = await fetchHtmlSmart(cleanUrl);
         const foundUrls = [];
         const seen = new Set();
 
@@ -228,9 +251,12 @@ async function expandPlaylistUrl(url) {
                 addFound(`https://www.youtube.com/watch?v=${m[1]}`);
             }
         } else if (host.includes('pornhub.')) {
-            const re = /href="(\/view_video\.php\?viewkey=[a-zA-Z0-9]+)"/gi;
+            // Matches /view_video.php?viewkey=XXXX even when followed by &pkey=... or &amp;pkey=...
+            const re = /view_video\.php\?viewkey=([a-zA-Z0-9]+)/gi;
             let m;
-            while ((m = re.exec(html)) !== null) addFound(m[1]);
+            while ((m = re.exec(html)) !== null) {
+                addFound(`https://www.pornhub.com/view_video.php?viewkey=${m[1]}`);
+            }
         } else if (host.includes('xvideos.') || host.includes('xnxx.')) {
             const re = /href="(\/video[a-zA-Z0-9._-]+\/[^"'\s?#]+)"/gi;
             let m;
@@ -256,7 +282,6 @@ async function expandPlaylistUrl(url) {
             let m;
             while ((m = re.exec(html)) !== null) addFound(m[1]);
         } else {
-            // Generic video link extractor for other sites
             const re = /href="([^"']*(?:\/watch\?v=|\/view_video\.php\?viewkey=|\/video[s]?\/[a-zA-Z0-9_-]{4,})[^"']*)"/gi;
             let m;
             while ((m = re.exec(html)) !== null) addFound(m[1]);
@@ -267,7 +292,7 @@ async function expandPlaylistUrl(url) {
             return foundUrls;
         }
     } catch (e) {
-        log(`Не удалось развернуть плейлист напрямую (${e.message}), добавляю как ссылку.`);
+        log(`Не удалось развернуть плейлист (${e.message}), добавляю как ссылку.`);
     }
 
     return [{
@@ -466,9 +491,11 @@ async function initBridge() {
         let likedMod = wpReq.m[62645] ? wpReq(62645) : null;
         let meshMod = wpReq.m[0x20ca] ? wpReq(0x20ca) : null;
         let startRaveFn = null;
+        let selectContentFn = null;
         if (wpReq.m[0xd4c1]) {
             const m = wpReq(0xd4c1);
             if (m && typeof m.eS === 'function') startRaveFn = m.eS;
+            if (m && typeof m.dx === 'function') selectContentFn = m.dx;
         }
 
         for (const [id, fn] of Object.entries(wpReq.m)) {
@@ -486,21 +513,21 @@ async function initBridge() {
                 const mod = wpReq(id);
                 if (mod && typeof mod.Ws === 'function') meshMod = mod;
             }
-            if (!startRaveFn && s.includes('startRaveFromResourceUrl')) {
+            if ((!startRaveFn || !selectContentFn) && s.includes('MESH _handleSelectContent')) {
                 const mod = wpReq(id);
                 for (const k of Object.keys(mod || {})) {
                     const f = mod[k];
-                    if (typeof f === 'function' && Function.prototype.toString.call(f).includes('startRaveFromResourceUrl')) {
-                        startRaveFn = f;
-                        break;
-                    }
+                    if (typeof f !== 'function') continue;
+                    const fs = Function.prototype.toString.call(f);
+                    if (!selectContentFn && fs.includes('MESH _handleSelectContent')) selectContentFn = f;
+                    if (!startRaveFn && fs.includes('HOME JOIN RESPONSE')) startRaveFn = f;
                 }
             }
-            if (apiMod && likedMod && meshMod && startRaveFn) break;
+            if (apiMod && likedMod && meshMod && startRaveFn && selectContentFn) break;
         }
 
-        window.__raveLikedPlayer = { store, apiMod, likedMod, meshMod, startRaveFn };
-        return { ok: true, meshId: store.getState()?.mesh?.meshId || null, hasApi: !!apiMod };
+        window.__raveLikedPlayer = { store, apiMod, likedMod, meshMod, startRaveFn, selectContentFn };
+        return { ok: true, meshId: store.getState()?.mesh?.meshId || null, hasApi: !!apiMod, hasSelectContent: !!selectContentFn };
     })()`, 25000);
 
     if (!res || res.error) throw new Error(res?.error || 'Не удалось инициализировать мост Rave');
@@ -569,6 +596,7 @@ async function playItemAt(index) {
     const item = playlist[currentIndex];
     startedAt = Date.now();
     lastSwitchAt = Date.now();
+    videoConfirmedStarted = false;
     state.currentTime = 0;
     state.duration = item.durationSec || config.defaultFallbackDurationSec;
 
@@ -577,9 +605,16 @@ async function playItemAt(index) {
         return;
     }
 
-    // Internal Rave URLs -> native in-room switch or startRaveFromResourceUrl
+    // Snapshot previous meshStateVideoUrl so checkPlayback doesn't confuse the OLD video's end with the NEW video
+    try {
+        prevMeshVideoUrl = await evalInApp(`window.__raveLikedPlayer?.store?.getState()?.mesh?.meshStateVideoUrl || null`, 3000);
+    } catch (_) { prevMeshVideoUrl = null; }
+
+    const safeUrl = JSON.stringify(item.url);
+    const safeTitle = JSON.stringify(item.title || item.url);
+
+    // 1. Internal Rave URLs -> native in-room switch or startRaveFromResourceUrl
     if (!item.isExternal) {
-        const safeUrl = JSON.stringify(item.url);
         const nativeRes = await evalInApp(`(async () => {
             const { store, likedMod, startRaveFn } = window.__raveLikedPlayer || {};
             if (!store) return { method: 'none' };
@@ -596,7 +631,7 @@ async function playItemAt(index) {
                 return { method: 'startRave', meshId: newMeshId };
             }
             return { method: 'deeplink', meshId };
-        })()`, 20000);
+        })()`, 25000);
 
         state.meshId = nativeRes?.meshId || state.meshId;
 
@@ -611,7 +646,34 @@ async function playItemAt(index) {
         }
     }
 
-    // External web URLs (YouTube, VK, Pornhub, XVideos, XHamster, Rutube, direct mp4, etc.) -> native rave://video/
+    // 2. External web URLs (YouTube, Pornhub, XVideos, XHamster, VK, Rutube, etc.) -> Rave's native 0xd4c1.dx (scrapes & plays in-room!)
+    try {
+        const webRes = await evalInApp(`(async () => {
+            const { store, selectContentFn } = window.__raveLikedPlayer || {};
+            if (!store || typeof selectContentFn !== 'function') return { method: 'none' };
+            await store.dispatch(selectContentFn({
+                url: ${safeUrl},
+                title: ${safeTitle},
+                author: '',
+                duration: '',
+                provider: '',
+                thumbnail: ''
+            }));
+            const st = store.getState();
+            return { method: 'selectContent', meshId: st?.mesh?.meshId || null };
+        })()`, 30000);
+
+        if (webRes?.method === 'selectContent') {
+            if (!state.meshId && webRes.meshId) publicSetForMeshId = null;
+            state.meshId = webRes.meshId || state.meshId;
+            log(`[▶ ${item.provider}] #${currentIndex + 1}/${playlist.length}: ${item.title.slice(0, 48)}`);
+            return;
+        }
+    } catch (e) {
+        log(`[selectContent fallback]: ${e.message}`);
+    }
+
+    // 3. Last-resort fallback: rave://video/
     publicSetForMeshId = null;
     const encoded = encodeURIComponent(item.url);
     const profileArg = config.profileDir ? `--user-data-dir="${config.profileDir}"` : '';
@@ -933,6 +995,7 @@ async function checkPlayback() {
         const info = await evalInApp(`(() => {
             const st = window.__raveLikedPlayer?.store?.getState();
             const meshId = st?.mesh?.meshId || null;
+            const meshVideoUrl = st?.mesh?.meshStateVideoUrl || null;
             const pos = st?.mesh?.meshStatePosition || 0;
             const status = st?.mesh?.meshStateStatus || 'UNKNOWN';
             const meta = st?.mesh?.currentVideoMetadata || null;
@@ -949,6 +1012,7 @@ async function checkPlayback() {
                 return {
                     source: 'video',
                     meshId,
+                    meshVideoUrl,
                     status,
                     metaTitle,
                     metaDur,
@@ -961,6 +1025,7 @@ async function checkPlayback() {
             return {
                 source: 'mesh',
                 meshId,
+                meshVideoUrl,
                 status,
                 metaTitle,
                 metaDur,
@@ -973,16 +1038,26 @@ async function checkPlayback() {
 
         if (info?.meshId) state.meshId = info.meshId;
 
-        // Hydrate real title & duration for external URLs from Rave metadata
-        if (info?.metaTitle && item.title === item.url) {
-            item.title = info.metaTitle;
-        }
-        const parsedMetaDur = parseIsoDuration(info?.metaDur);
-        if (parsedMetaDur > 10 && (!item.durationSec || item.durationSec <= 0)) {
-            item.durationSec = parsedMetaDur;
+        // Confirm the new video actually took over before trusting end-of-video signals
+        if (info) {
+            const urlChanged = !!(info.meshVideoUrl && info.meshVideoUrl !== 'UNKNOWN' && info.meshVideoUrl !== prevMeshVideoUrl);
+            if (urlChanged || (info.currentTime >= 0 && info.currentTime < 30)) {
+                videoConfirmedStarted = true;
+            }
         }
 
-        if (info && info.source === 'video') {
+        // Hydrate real title & duration for external URLs from Rave metadata (only after new video confirmed)
+        if (videoConfirmedStarted) {
+            if (info?.metaTitle && item.title === item.url) {
+                item.title = info.metaTitle;
+            }
+            const parsedMetaDur = parseIsoDuration(info?.metaDur);
+            if (parsedMetaDur > 10 && (!item.durationSec || item.durationSec <= 0)) {
+                item.durationSec = parsedMetaDur;
+            }
+        }
+
+        if (info && info.source === 'video' && videoConfirmedStarted) {
             state.currentTime = info.currentTime;
             if (info.duration > 0) {
                 state.duration = info.duration;
@@ -1005,7 +1080,7 @@ async function checkPlayback() {
         }
 
         const effectiveDur = item.durationSec || config.defaultFallbackDurationSec || 900;
-        if (info && info.meshId && info.currentTime > 0) {
+        if (info && info.meshId && info.currentTime > 0 && videoConfirmedStarted) {
             state.currentTime = info.currentTime;
             state.duration = effectiveDur;
             if (effectiveDur > 10 && info.currentTime >= effectiveDur - 3) {
