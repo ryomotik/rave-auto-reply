@@ -83,6 +83,7 @@ function loadConfig() {
         leaderOnlyPlayback: true,
         debugPort: 9229,
         maxPages: 10,
+        maxPlaylistPages: 60,
         pollIntervalMs: 5000,
         autoResume: true,
         minVideoPlaySec: 15,
@@ -221,7 +222,111 @@ async function fetchHtmlSmart(targetUrl) {
     return await resp.text();
 }
 
-// Universal playlist expander: YouTube + Pornhub + XVideos/XNXX + XHamster + SpankBang + VK + generic HTML playlists
+// Load ALL pages of a Pornhub playlist via a temporary hidden same-origin <webview> inside Rave
+// (same-origin preserves session cookies required by /playlist/viewChunked and ignores sidebar ads!)
+async function expandPornhubPlaylistViaWebview(playlistUrl, maxPages = 60) {
+    if (!state.connected || !ws || ws.readyState !== WebSocket.OPEN) return null;
+    const safeUrl = JSON.stringify(playlistUrl);
+    const limit = Math.max(1, Math.min(200, Number(maxPages) || 60));
+    try {
+        const res = await evalInApp(`(async () => {
+            return await new Promise((resolve) => {
+                let settled = false;
+                const wv = document.createElement('webview');
+                wv.style.cssText = 'position:fixed;width:1px;height:1px;opacity:0;pointer-events:none;left:-9999px;top:-9999px;';
+                const done = (val) => {
+                    if (settled) return;
+                    settled = true;
+                    clearTimeout(timer);
+                    try { wv.remove(); } catch (_) {}
+                    resolve(val);
+                };
+                const timer = setTimeout(() => done(null), 55000);
+                wv.addEventListener('did-fail-load', (e) => {
+                    if (e && e.isMainFrame && e.errorCode !== -3) done(null);
+                });
+                let ran = false;
+                wv.addEventListener('dom-ready', async () => {
+                    if (ran) return;
+                    ran = true;
+                    try {
+                        const data = await wv.executeJavaScript(\`(async () => {
+                            const seen = new Set();
+                            const items = [];
+                            const addFrom = (html, strictPkey) => {
+                                let added = 0;
+                                const re = strictPkey
+                                    ? /view_video\\\\.php\\\\?viewkey=([a-zA-Z0-9]+)(?:&amp;|&)pkey=/gi
+                                    : /view_video\\\\.php\\\\?viewkey=([a-zA-Z0-9]+)/gi;
+                                let m;
+                                while ((m = re.exec(html)) !== null) {
+                                    if (!seen.has(m[1])) {
+                                        seen.add(m[1]);
+                                        items.push('https://www.pornhub.com/view_video.php?viewkey=' + m[1]);
+                                        added++;
+                                    }
+                                }
+                                return added;
+                            };
+                            const plEl = document.getElementById('videoPlaylist');
+                            const rootHtml = plEl ? plEl.innerHTML : document.documentElement.innerHTML;
+                            if (addFrom(rootHtml, true) === 0) addFrom(rootHtml, false);
+                            const lazy = window.lazyloadUrl || (document.documentElement.innerHTML.match(/lazyloadUrl\\\\s*=\\\\s*["']([^"']+)["']/)?.[1]);
+                            const totalDeclared = Number(window.itemsCount) || 0;
+                            if (lazy && ${limit} > 1) {
+                                let p = 2;
+                                let emptyStreak = 0;
+                                const fetchPage = async (pg) => {
+                                    for (let attempt = 0; attempt < 3; attempt++) {
+                                        try {
+                                            const r = await fetch(lazy + '&page=' + pg, {
+                                                credentials: 'include',
+                                                headers: { 'X-Requested-With': 'XMLHttpRequest' },
+                                                signal: AbortSignal.timeout(12000)
+                                            });
+                                            if (r.status === 429 || r.status >= 500) {
+                                                await new Promise(res => setTimeout(res, 1500 * (attempt + 1)));
+                                                continue;
+                                            }
+                                            return await r.text();
+                                        } catch (_) {
+                                            await new Promise(res => setTimeout(res, 1000));
+                                        }
+                                    }
+                                    return '';
+                                };
+                                while (p <= ${limit} && emptyStreak < 2) {
+                                    const batch = [];
+                                    for (let k = 0; k < 3 && p <= ${limit}; k++, p++) batch.push(p);
+                                    const texts = await Promise.all(batch.map(fetchPage));
+                                    for (const t of texts) {
+                                        if (!t || t.length < 50) { emptyStreak++; continue; }
+                                        const added = addFrom(t, true) || addFrom(t, false);
+                                        if (added === 0) emptyStreak++;
+                                        else emptyStreak = 0;
+                                    }
+                                    if (emptyStreak < 2) await new Promise(r => setTimeout(r, 250));
+                                }
+                            }
+                            return { totalDeclared, urls: items };
+                        })()\`);
+                        done(data);
+                    } catch (_) {
+                        done(null);
+                    }
+                });
+                wv.src = ${safeUrl};
+                document.body.appendChild(wv);
+            });
+        })()`, 60000);
+        if (res && Array.isArray(res.urls) && res.urls.length > 0) {
+            return res;
+        }
+    } catch (_) {}
+    return null;
+}
+
+// Universal playlist expander: YouTube + Pornhub (all pages!) + XVideos/XNXX + XHamster + SpankBang + VK + generic HTML playlists
 async function expandPlaylistUrl(url) {
     const cleanUrl = String(url || '').trim();
     if (!cleanUrl) return [];
@@ -252,6 +357,23 @@ async function expandPlaylistUrl(url) {
     }
 
     try {
+        // Fast full-pagination path for Pornhub playlists (loads all pages via viewChunked, not just page 1!)
+        if (host.includes('pornhub.')) {
+            log('Загружаю все страницы плейлиста Pornhub...');
+            const phData = await expandPornhubPlaylistViaWebview(cleanUrl, config.maxPlaylistPages || 60);
+            if (phData && phData.urls.length > 0) {
+                const items = phData.urls.map(u => ({
+                    url: u,
+                    title: u,
+                    durationSec: 0,
+                    provider: 'pornhub',
+                    isExternal: true
+                }));
+                log(`Развёрнут плейлист (pornhub): загружено ${items.length}${phData.totalDeclared ? '/' + phData.totalDeclared : ''} видео`);
+                return items;
+            }
+        }
+
         const html = await fetchHtmlSmart(cleanUrl);
         const foundUrls = [];
         const seen = new Set();

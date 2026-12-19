@@ -8,6 +8,7 @@
   "leaderOnlyPlayback": true,
   "debugPort": 9229,
   "maxPages": 10,
+  "maxPlaylistPages": 60,
   "pollIntervalMs": 2500,
   "autoResume": true,
   "minVideoPlaySec": 15,
