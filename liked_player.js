@@ -663,33 +663,62 @@ async function sendRoomChatMessage(text) {
     const safeText = JSON.stringify(String(text));
     try {
         const res = await evalInApp(`(async () => {
-            const rootEl = document.getElementById('root') || document.body?.firstElementChild;
-            if (!rootEl) return { ok: false, reason: 'no-root' };
-            const fk = Object.keys(rootEl).find(k => k.startsWith('__reactContainer') || k.startsWith('__reactFiber'));
-            if (!fk) return { ok: false, reason: 'no-fiber' };
-            const vis = new Set(), q = [rootEl[fk]];
-            let meshInst = null, steps = 0;
-            while (q.length && steps < 4000) {
-                steps++;
-                const f = q.shift();
-                if (!f || vis.has(f)) continue;
-                vis.add(f);
-                const sn = f.stateNode;
-                if (sn && typeof sn === 'object' && typeof sn.sendChatMessageToBackend === 'function') {
-                    meshInst = sn;
-                    break;
+            function findMeshInstance() {
+                // Fast path: walk UP (.return) from any element inside the room/chat (~10-25 hops!)
+                const selectors = [
+                    '[class*="Mesh__"]',
+                    '[class*="ChatBar"]',
+                    '[class*="Message__mesh-chat"]',
+                    '[contenteditable="true"]',
+                    'textarea'
+                ];
+                for (const sel of selectors) {
+                    const els = document.querySelectorAll(sel);
+                    for (const el of els) {
+                        const fk = Object.keys(el).find(k => k.startsWith('__reactFiber'));
+                        if (!fk) continue;
+                        let f = el[fk], hops = 0;
+                        while (f && hops++ < 80) {
+                            const sn = f.stateNode;
+                            if (sn && typeof sn === 'object' && typeof sn.sendChatMessageToBackend === 'function') {
+                                return sn;
+                            }
+                            f = f.return;
+                        }
+                    }
                 }
-                if (f.child) q.push(f.child);
-                if (f.sibling) q.push(f.sibling);
+                // Fallback: BFS from #root with generous limit
+                const rootEl = document.getElementById('root') || document.body?.firstElementChild;
+                if (!rootEl) return null;
+                const fk = Object.keys(rootEl).find(k => k.startsWith('__reactContainer') || k.startsWith('__reactFiber'));
+                if (!fk) return null;
+                const vis = new Set(), q = [rootEl[fk]];
+                let steps = 0;
+                while (q.length && steps < 25000) {
+                    steps++;
+                    const f = q.shift();
+                    if (!f || vis.has(f)) continue;
+                    vis.add(f);
+                    const sn = f.stateNode;
+                    if (sn && typeof sn === 'object' && typeof sn.sendChatMessageToBackend === 'function') {
+                        return sn;
+                    }
+                    if (f.child) q.push(f.child);
+                    if (f.sibling) q.push(f.sibling);
+                }
+                return null;
             }
+
+            const meshInst = findMeshInstance();
             if (!meshInst) return { ok: false, reason: 'no-mesh-instance' };
 
+            // Primary: find native handleSubmitChat on Mesh instance (unobfuscated markers: recordSentGifUrls / _addChatMessage)
             let submitKey = null;
             for (const k of Object.keys(meshInst)) {
                 const fn = meshInst[k];
                 if (typeof fn === 'function') {
                     const src = Function.prototype.toString.call(fn);
-                    if (src.includes('submitTextOnly') || (src.includes('data-mention-id') && src.includes('sendChatMessageToBackend'))) {
+                    if (src.includes('recordSentGifUrls') || src.includes('submitTextOnly') || (src.includes('_addChatMessage') && src.includes('uploadingImages'))) {
                         submitKey = k;
                         break;
                     }
@@ -699,14 +728,46 @@ async function sendRoomChatMessage(text) {
                 await meshInst[submitKey](${safeText});
                 return { ok: true, method: submitKey };
             }
-            await meshInst.sendChatMessageToBackend({ chatString: ${safeText}, finishedUpload: [], user_metas: [], links: [] });
-            return { ok: true, method: 'sendChatMessageToBackend' };
-        })()`, 10000);
+
+            // Fallback: generate UUID key + show locally via _addChatMessage + send to backend
+            const key = (typeof crypto !== 'undefined' && crypto.randomUUID)
+                ? crypto.randomUUID()
+                : ('ar-' + Date.now() + '-' + Math.random().toString(16).slice(2));
+            const selfId = Number(meshInst.props?.self?.id || window.__raveLikedPlayer?.store?.getState()?.users?.self || 0);
+            if (typeof meshInst._addChatMessage === 'function' && selfId) {
+                try {
+                    meshInst._addChatMessage({
+                        key,
+                        reply: null,
+                        userId: selfId,
+                        data: ${safeText},
+                        type: 'chat',
+                        imgSrc: '',
+                        options: null,
+                        attachedMedia: undefined,
+                        user_metas: [],
+                        links: []
+                    });
+                } catch (_) {}
+            }
+            await meshInst.sendChatMessageToBackend({
+                key,
+                chatString: ${safeText},
+                finishedUpload: [],
+                reply: null,
+                user_metas: [],
+                links: []
+            });
+            return { ok: true, method: 'sendChatMessageToBackend+uuid' };
+        })()`, 12000);
         if (res && res.ok) {
             state.chatSentCount++;
             return true;
         }
-    } catch (_) {}
+        log(`[Чат ошибка]: ${res?.reason || 'не удалось отправить'}`);
+    } catch (e) {
+        log(`[Чат ошибка]: ${e.message}`);
+    }
     return false;
 }
 
@@ -796,17 +857,21 @@ async function handleRoomChatFeatures() {
                 const recent = keys.slice(-30).map(k => {
                     const m = cache[k];
                     if (!m) return null;
+                    if (m.type && m.type !== 'chat') return null;
                     const uid = Number(m.userId || 0);
                     const replyMsg = m.reply ? cache[m.reply] : null;
                     const replyToSelf = !!(replyMsg && Number(replyMsg.userId) === selfId);
                     const metas = Array.isArray(m.user_metas) ? m.user_metas : [];
                     const taggedSelf = metas.some(um => Number(um?.id) === selfId);
                     const uProf = st.users?.cache?.[uid] || {};
+                    const rawText = typeof m.data === 'string'
+                        ? m.data
+                        : (typeof m.data?.chat === 'string' ? m.data.chat : (typeof m.chat === 'string' ? m.chat : ''));
                     return {
                         key: k,
                         userId: uid,
                         userName: uProf.displayName || uProf.handle || ('User_' + uid),
-                        text: typeof m.data === 'string' ? m.data : '',
+                        text: rawText,
                         replyToSelf,
                         taggedSelf
                     };

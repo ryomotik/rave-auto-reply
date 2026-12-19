@@ -34,6 +34,9 @@ let rl = null;
 let msgIdCounter = 1;
 const pendingEval = new Map();
 let idleLogged = false;
+let friendQueue = [];
+let lastFriendFetchAt = 0;
+let lastFriendAcceptAt = 0;
 
 const stats = {
     connected: false,
@@ -42,6 +45,8 @@ const stats = {
     queueSize: 0,
     unseenCount: 0,
     sentThisSession: 0,
+    friendsAccepted: 0,
+    pendingFriendsCount: 0,
     skippedAlreadyReplied: 0,
     errors: 0,
     lastAction: 'Инициализация...',
@@ -56,6 +61,9 @@ function loadConfig() {
         mode: 'all', // 'all' | 'unseen'
         replyOncePerUser: true, // true = reply once per chat; false = reply to every new message
         markAsRead: true, // true = mark chat as opened/read when replying
+        autoAcceptFriends: true, // true = quietly accept 1 friend request/min via direct HTTP API (zero UI lag)
+        friendAcceptIntervalSec: 60,
+        friendFetchIntervalSec: 300,
         delayMinMs: 3000,
         delayMaxMs: 6000,
         pollIntervalMs: 5000,
@@ -120,6 +128,11 @@ async function runFirstTimeSetup() {
         `\n  \x1b[33m3)\x1b[0m Помечать чаты прочитанными? / Mark replied chats as read? (y/n, Enter = y): `
     );
     config.markAsRead = !(readAns.toLowerCase() === 'n' || readAns.toLowerCase() === 'н');
+
+    const friendAns = await askQuestion(
+        `\n  \x1b[33m4)\x1b[0m Тихо принимать по 1 заявке в друзья в минуту? / Quietly accept 1 friend request/min? (y/n, Enter = y): `
+    );
+    config.autoAcceptFriends = !(friendAns.toLowerCase() === 'n' || friendAns.toLowerCase() === 'н');
 
     config.configured = true;
     saveConfig();
@@ -321,7 +334,7 @@ function evalInDm(expression, timeoutMs = 15000) {
 // Install helper bridge inside dm-window.html (idempotent) — by @ryomotik
 async function initDmBridge() {
     const res = await evalInDm(`(async () => {
-        if (!window.__raveAutoReply || !window.__raveAutoReply.store || !window.__raveAutoReply.sendMessage || !window.__raveAutoReply.markSeen) {
+        if (!window.__raveAutoReply || !window.__raveAutoReply.store || !window.__raveAutoReply.sendMessage || !window.__raveAutoReply.markSeen || !window.__raveAutoReply.friendApi) {
             function findStore() {
                 const rootEl = document.getElementById('root') || document.body?.firstElementChild;
                 if (!rootEl) return null;
@@ -394,6 +407,60 @@ async function initDmBridge() {
                 return null;
             }
 
+            // 3. Lightweight direct HTTP friend API (NO Redux dispatch -> zero UI freeze)
+            function findDirectFriendApi() {
+                if (!window.webpackChunkrave_desktop) return null;
+                let wpReq = null;
+                window.webpackChunkrave_desktop.push([['__rave_frapi_' + Date.now()], {}, (req) => { wpReq = req; }]);
+                if (!wpReq || !wpReq.m) return null;
+
+                let api = null, enumMod = null, Serializable = null;
+                try {
+                    if (wpReq.m[0xa75c]) {
+                        const m = wpReq(0xa75c);
+                        const cand = m?.default || m;
+                        if (cand && typeof cand.getRequests === 'function' && typeof cand.updateFriendship === 'function') api = cand;
+                    }
+                } catch (_) {}
+                try {
+                    if (wpReq.m[0x133b5]) {
+                        const m = wpReq(0x133b5);
+                        if (m && m.HU && m.Kx) enumMod = m;
+                    }
+                } catch (_) {}
+                try {
+                    if (wpReq.m[0x183aa]) {
+                        const m = wpReq(0x183aa);
+                        if (m && typeof m.A === 'function') Serializable = m.A;
+                    }
+                } catch (_) {}
+
+                if (!api || !enumMod) {
+                    for (const [id, factory] of Object.entries(wpReq.m)) {
+                        if (typeof factory !== 'function') continue;
+                        const src = Function.prototype.toString.call(factory);
+                        if (!api && src.includes('getRequests') && src.includes('updateFriendship')) {
+                            try {
+                                const m = wpReq(id);
+                                const cand = m?.default || m;
+                                if (cand && typeof cand.getRequests === 'function' && typeof cand.updateFriendship === 'function') api = cand;
+                            } catch (_) {}
+                        }
+                        if (!enumMod && src.includes('JSON') && src.length < 250) {
+                            try {
+                                const m = wpReq(id);
+                                if (m && typeof m === 'object' && typeof m.HU === 'string' && typeof m.Kx === 'string' && typeof m.Ks === 'string') {
+                                    enumMod = m;
+                                }
+                            } catch (_) {}
+                        }
+                        if (api && enumMod) break;
+                    }
+                }
+                if (!api || !enumMod) return null;
+                return { api, pendingState: enumMod.HU, acceptState: enumMod.Kx, Serializable };
+            }
+
             let store = null;
             let sendObj = null;
             for (let i = 0; i < 40; i++) {
@@ -404,16 +471,19 @@ async function initDmBridge() {
             }
 
             if (store && sendObj) {
+                const friendApi = findDirectFriendApi();
                 window.__raveAutoReply = {
                     store,
                     sendMessage: sendObj.fn,
                     markSeen: sendObj.markSeenFn || null,
                     getUnseenIds: sendObj.getUnseenIds || null,
+                    friendApi,
                     meta: {
                         modId: sendObj.modId,
                         key: sendObj.key,
                         markSeenKey: sendObj.markSeenKey,
-                        hasGetUnseenIds: !!sendObj.getUnseenIds
+                        hasGetUnseenIds: !!sendObj.getUnseenIds,
+                        hasFriendApi: !!friendApi
                     }
                 };
             } else {
@@ -452,8 +522,77 @@ async function initDmBridge() {
 
     stats.selfId = res.selfId;
     stats.totalThreads = res.threadCount;
-    log(`Мост готов! ID=${res.selfId}, диалогов=${res.threadCount} (send=${res.meta?.modId}.${res.meta?.key}, read=${res.meta?.markSeenKey || 'НЕТ'})`);
+    log(`Мост готов! ID=${res.selfId}, диалогов=${res.threadCount} (send=${res.meta?.modId}.${res.meta?.key}, read=${res.meta?.markSeenKey || 'НЕТ'}, friends=${res.meta?.hasFriendApi ? '1/мин' : 'НЕТ'})`);
     return res;
+}
+
+// Quietly accept AT MOST 1 friend request per minute via direct HTTP API (zero Redux/UI lag) — by @ryomotik
+async function processOneFriendRequestQuietly(forceFetch = false) {
+    if (!config.autoAcceptFriends) return { pendingCount: 0, accepted: false };
+    const now = Date.now();
+    const fetchIntervalMs = Math.max(60, Number(config.friendFetchIntervalSec) || 300) * 1000;
+    const acceptIntervalMs = Math.max(15, Number(config.friendAcceptIntervalSec) || 60) * 1000;
+
+    if (forceFetch || (friendQueue.length === 0 && (now - lastFriendFetchAt >= fetchIntervalMs))) {
+        lastFriendFetchAt = now;
+        try {
+            const fetched = await evalInDm(`(async () => {
+                const fa = window.__raveAutoReply?.friendApi;
+                if (!fa) return { ok: false, list: [] };
+                const resp = await fa.api.getRequests(fa.pendingState);
+                const arr = Array.isArray(resp?.data) ? resp.data : [];
+                return {
+                    ok: true,
+                    list: arr.map(u => ({
+                        id: Number(u.id),
+                        name: u.displayName || u.handle || u.name || ('User_' + u.id)
+                    })).filter(u => u.id > 0)
+                };
+            })()`, 12000);
+            if (fetched && fetched.ok) {
+                friendQueue = fetched.list;
+                stats.pendingFriendsCount = friendQueue.length;
+            }
+        } catch (_) {}
+    }
+
+    if (cliOnce || friendQueue.length === 0) {
+        return { pendingCount: friendQueue.length, accepted: false };
+    }
+
+    if (now - lastFriendAcceptAt < acceptIntervalMs) {
+        return { pendingCount: friendQueue.length, accepted: false };
+    }
+
+    const req = friendQueue.shift();
+    stats.pendingFriendsCount = friendQueue.length;
+    lastFriendAcceptAt = now;
+
+    if (config.dryRun) {
+        log(`[ТЕСТ] Тихо принял бы 1 заявку -> ${req.name} (ID ${req.id})`);
+        return { pendingCount: friendQueue.length, accepted: true };
+    }
+
+    try {
+        const res = await evalInDm(`(async () => {
+            const fa = window.__raveAutoReply?.friendApi;
+            if (!fa) return { ok: false };
+            const payload = fa.Serializable
+                ? new fa.Serializable({ state: fa.acceptState, id: ${Number(req.id)} })
+                : { serialized: { state: fa.acceptState, id: ${Number(req.id)} }, serialize() { return JSON.stringify(this.serialized); } };
+            await fa.api.updateFriendship(payload);
+            return { ok: true };
+        })()`, 12000);
+        if (res && res.ok) {
+            stats.friendsAccepted++;
+            log(`[+Друг 1/мин] Принята заявка -> ${req.name} (осталось: ${friendQueue.length})`);
+            return { pendingCount: friendQueue.length, accepted: true };
+        }
+    } catch (e) {
+        stats.errors++;
+        log(`[Ошибка заявки -> ${req.name}]: ${e.message}`);
+    }
+    return { pendingCount: friendQueue.length, accepted: false };
 }
 
 // Fetch all candidate threads needing a reply (sorted newest first)
@@ -609,6 +748,7 @@ function renderUI() {
     console.log(`  Статус:        ${stateLabel}   |   Режим отправки: ${dryLabel}`);
     console.log(`  Подключение:   ${stats.connected ? '\x1b[32mOK (порт ' + config.debugPort + ')\x1b[0m' : '\x1b[31mОтключено\x1b[0m'}   |   Аккаунт ID: ${stats.selfId || '...'}`);
     console.log(`  Охват:         ${modeLabel}   |   1 ответ на чат: ${config.replyOncePerUser ? 'Да' : 'Нет'}   |   Открывать/читать: ${config.markAsRead ? 'Да' : 'Нет'}`);
+    console.log(`  Авто-друзья:   ${config.autoAcceptFriends ? `\x1b[32mВкл (1 раз в ${config.friendAcceptIntervalSec}с, тихо)\x1b[0m` : '\x1b[90mВыкл\x1b[0m'}   |   В очереди: \x1b[33m${stats.pendingFriendsCount}\x1b[0m   |   Принято: \x1b[32m${stats.friendsAccepted}\x1b[0m`);
     console.log(`  Текст ответа:  \x1b[35m${config.replyText}\x1b[0m`);
     console.log(`  Пауза:         ${(config.delayMinMs / 1000).toFixed(1)}–${(config.delayMaxMs / 1000).toFixed(1)} сек между ответами\n`);
 
@@ -622,7 +762,7 @@ function renderUI() {
         console.log('   ' + l);
     }
     console.log('\x1b[90m──────────────────────────────────────────────────────────────────────────────\x1b[0m');
-    console.log(`  Команды: \x1b[32mp\x1b[0m пауза | \x1b[32mc\x1b[0m текст | \x1b[32mt\x1b[0m тест/боевой | \x1b[32mr\x1b[0m reload | \x1b[32mq\x1b[0m выход  \x1b[90m[${AUTHOR_TAG}]\x1b[0m`);
+    console.log(`  Команды: \x1b[32mp\x1b[0m пауза | \x1b[32mc\x1b[0m текст | \x1b[32mf\x1b[0m авто-друзья | \x1b[32mt\x1b[0m тест | \x1b[32mr\x1b[0m reload | \x1b[32mq\x1b[0m выход  \x1b[90m[${AUTHOR_TAG}]\x1b[0m`);
     process.stdout.write('\x1b[33m> \x1b[0m');
 }
 
@@ -646,6 +786,11 @@ function setupConsole() {
                 log(`Текст ответа обновлён: "${config.replyText}"`);
             }
             isPrompting = false;
+            renderUI();
+        } else if (cmd === 'f' || cmd === 'а') {
+            config.autoAcceptFriends = !config.autoAcceptFriends;
+            saveConfig();
+            log(config.autoAcceptFriends ? `Автопринятие друзей (1 раз в ${config.friendAcceptIntervalSec}с): ВКЛ.` : 'Автопринятие друзей: ВЫКЛ.');
             renderUI();
         } else if (cmd === 't' || cmd === 'е') {
             config.dryRun = !config.dryRun;
@@ -686,6 +831,7 @@ async function mainLoop() {
                 continue;
             }
 
+            const friendInfo = await processOneFriendRequestQuietly(cliOnce);
             const candidates = await scanCandidates();
             renderUI();
 
@@ -696,6 +842,7 @@ async function mainLoop() {
                     totalThreads: stats.totalThreads,
                     unseenCount: stats.unseenCount,
                     queueSize: candidates.length,
+                    pendingFriendsCount: friendInfo.pendingCount,
                     skippedAlreadyReplied: stats.skippedAlreadyReplied,
                     dryRun: config.dryRun,
                     replyText: config.replyText,
