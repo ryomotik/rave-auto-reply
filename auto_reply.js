@@ -59,7 +59,8 @@ function loadConfig() {
         configured: false,
         replyText: 'Отвечаю только в Telegram: @ryomotik',
         mode: 'all', // 'all' | 'unseen'
-        replyOncePerUser: true, // true = reply once per chat; false = reply to every new message
+        replyOncePerUser: false, // false = reply to each NEW incoming message (with cooldown); true = once per chat forever
+        replyCooldownSec: 300, // minimum cooldown before replying again to the same chat (sec)
         markAsRead: true, // true = mark chat as opened/read when replying
         autoAcceptFriends: true, // true = quietly accept 1 friend request/min via direct HTTP API (zero UI lag)
         friendAcceptIntervalSec: 60,
@@ -581,6 +582,16 @@ async function processOneFriendRequestQuietly(forceFetch = false) {
                 ? new fa.Serializable({ state: fa.acceptState, id: ${Number(req.id)} })
                 : { serialized: { state: fa.acceptState, id: ${Number(req.id)} }, serialize() { return JSON.stringify(this.serialized); } };
             await fa.api.updateFriendship(payload);
+            try {
+                const st = window.__raveAutoReply?.store?.getState();
+                const curReqs = st?.userSearch?.requests;
+                if (Array.isArray(curReqs) && curReqs.includes(${Number(req.id)})) {
+                    window.__raveAutoReply.store.dispatch({
+                        type: 'userSearch/setRequests',
+                        payload: curReqs.filter(id => Number(id) !== ${Number(req.id)})
+                    });
+                }
+            } catch (_) {}
             return { ok: true };
         })()`, 12000);
         if (res && res.ok) {
@@ -653,19 +664,25 @@ async function scanCandidates() {
     stats.unseenCount = data.unseenTotal;
 
     const filtered = [];
+    const unreadMarkOnly = [];
     let skipped = 0;
+    const now = Date.now();
+    const cooldownMs = Math.max(0, Number(config.replyCooldownSec) || 0) * 1000;
 
     for (const c of data.candidates) {
         if (config.mode === 'unseen' && !c.isUnseen) continue;
 
         const prev = state.repliedThreads[c.threadId];
         if (prev) {
-            if (config.replyOncePerUser) {
+            const sameMsg = !!(prev.lastRepliedMsgId && prev.lastRepliedMsgId === c.lastMsgId);
+            const prevTs = prev.repliedAt ? Date.parse(prev.repliedAt) : 0;
+            const inCooldown = cooldownMs > 0 && prevTs > 0 && (now - prevTs) < cooldownMs;
+
+            if (sameMsg || config.replyOncePerUser || inCooldown) {
                 skipped++;
-                continue;
-            }
-            if (prev.lastRepliedMsgId && prev.lastRepliedMsgId === c.lastMsgId) {
-                skipped++;
+                if (config.markAsRead && c.isUnseen) {
+                    unreadMarkOnly.push(c);
+                }
                 continue;
             }
         }
@@ -674,7 +691,43 @@ async function scanCandidates() {
 
     stats.skippedAlreadyReplied = skipped;
     stats.queueSize = filtered.length;
-    return filtered;
+    return { toReply: filtered, toMarkOnly: unreadMarkOnly };
+}
+
+async function markThreadReadOnly(threadId, lastMsgId) {
+    const safeThreadId = JSON.stringify(threadId);
+    const safeLastMsgId = JSON.stringify(lastMsgId || '');
+    return await evalInDm(`(async () => {
+        const { store, markSeen, getUnseenIds } = window.__raveAutoReply;
+        if (!store || !markSeen) return { markedCount: 0 };
+        const tid = ${safeThreadId};
+        const uuidRe = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+        const st = store.getState();
+        const selfId = st.directMessages?.dmInitializedForUser;
+        const thread = st.directMessages?.threads?.[tid];
+        const idSet = new Set();
+        if (typeof getUnseenIds === 'function' && selfId) {
+            try {
+                const nativeIds = await getUnseenIds(tid, selfId);
+                if (Array.isArray(nativeIds)) {
+                    for (const id of nativeIds) if (id && uuidRe.test(id)) idSet.add(id);
+                }
+            } catch (_) {}
+        }
+        if (Array.isArray(thread?.unseenMessages)) {
+            for (const item of thread.unseenMessages) {
+                const id = typeof item === 'string' ? item : item?.id;
+                if (id && uuidRe.test(id)) idSet.add(id);
+            }
+        }
+        if (${safeLastMsgId} && uuidRe.test(${safeLastMsgId})) idSet.add(${safeLastMsgId});
+        const ids = Array.from(idSet);
+        if (ids.length > 0) {
+            await store.dispatch(markSeen({ [tid]: ids }));
+            return { markedCount: ids.length };
+        }
+        return { markedCount: 0 };
+    })()`, 15000);
 }
 
 async function sendReplyToThread(threadId, text, lastMsgId, markAsRead) {
@@ -832,7 +885,7 @@ async function mainLoop() {
             }
 
             const friendInfo = await processOneFriendRequestQuietly(cliOnce);
-            const candidates = await scanCandidates();
+            const { toReply: candidates, toMarkOnly } = await scanCandidates();
             renderUI();
 
             if (cliOnce) {
@@ -842,6 +895,7 @@ async function mainLoop() {
                     totalThreads: stats.totalThreads,
                     unseenCount: stats.unseenCount,
                     queueSize: candidates.length,
+                    stuckUnreadToMarkOnly: toMarkOnly.length,
                     pendingFriendsCount: friendInfo.pendingCount,
                     skippedAlreadyReplied: stats.skippedAlreadyReplied,
                     dryRun: config.dryRun,
@@ -853,6 +907,20 @@ async function mainLoop() {
                     }))
                 }, null, 2));
                 process.exit(0);
+            }
+
+            if (toMarkOnly.length > 0 && !config.dryRun) {
+                for (const item of toMarkOnly.slice(0, 5)) {
+                    if (!running || paused || !stats.connected) break;
+                    try {
+                        const r = await markThreadReadOnly(item.threadId, item.lastMsgId);
+                        if (r?.markedCount > 0) {
+                            log(`[Прочитано] Снят бейдж -> ${item.oppName} (${r.markedCount} сообщ.)`);
+                            renderUI();
+                            await sleep(500);
+                        }
+                    } catch (_) {}
+                }
             }
 
             if (candidates.length === 0) {
