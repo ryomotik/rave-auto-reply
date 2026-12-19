@@ -5,6 +5,7 @@
   "defaultFallbackDurationSec": 900,
   "shuffle": false,
   "publicRoom": true,
+  "leaderOnlyPlayback": true,
   "debugPort": 9229,
   "maxPages": 10,
   "pollIntervalMs": 2500,

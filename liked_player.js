@@ -65,6 +65,7 @@ function loadConfig() {
         defaultFallbackDurationSec: 900,
         shuffle: false,
         publicRoom: true,
+        leaderOnlyPlayback: true,
         debugPort: 9229,
         maxPages: 10,
         pollIntervalMs: 5000,
@@ -74,10 +75,10 @@ function loadConfig() {
         chatTimerEnabled: false,
         chatIntervalSec: 240,
         chatMessages: [
-            'Привет, {name}! Пиши мне в Telegram 👋'
+            'Привет всем! 👋'
         ],
         welcomeEnabled: false,
-        welcomeMessage: 'Привет, {name}! Привет, {name}! Пиши мне в Telegram 👋',
+        welcomeMessage: 'Привет, {name}! Добро пожаловать 👋',
         welcomeCooldownSec: 600,
         replyOnMentionEnabled: true,
         mentionReplyText: 'Привет, {name}! Пиши мне в Telegram 👋',
@@ -479,12 +480,19 @@ async function initBridge() {
         }
 
         let store = null;
-        for (let i = 0; i < 30; i++) {
+        for (let i = 0; i < 40; i++) {
             store = findStore();
             if (store && window.webpackChunkrave_desktop) break;
             await new Promise(r => setTimeout(r, 500));
         }
         if (!store) return { error: 'Redux store not found' };
+
+        // Wait up to 20s for QuickLogin to finish (st.users.self > 0) so video creation never hits Unauthorized
+        for (let i = 0; i < 40; i++) {
+            const st = store.getState();
+            if (st?.users?.self && Number(st.users.self) > 0) break;
+            await new Promise(r => setTimeout(r, 500));
+        }
 
         let wpReq = null;
         window.webpackChunkrave_desktop.push([['__liked_player_' + Date.now()], {}, r => wpReq = r]);
@@ -492,12 +500,17 @@ async function initBridge() {
         let apiMod = null;
         let likedMod = wpReq.m[62645] ? wpReq(62645) : null;
         let meshMod = wpReq.m[0x20ca] ? wpReq(0x20ca) : null;
+        let popUpMod = wpReq.m[0x7534] ? wpReq(0x7534) : null;
         let startRaveFn = null;
         let selectContentFn = null;
+        let leaderSkipFn = null;
         if (wpReq.m[0xd4c1]) {
             const m = wpReq(0xd4c1);
             if (m && typeof m.eS === 'function') startRaveFn = m.eS;
             if (m && typeof m.dx === 'function') selectContentFn = m.dx;
+        }
+        if (meshMod && typeof meshMod.X === 'function') {
+            leaderSkipFn = meshMod.X;
         }
 
         for (const [id, fn] of Object.entries(wpReq.m)) {
@@ -515,6 +528,9 @@ async function initBridge() {
                 const mod = wpReq(id);
                 if (mod && typeof mod.Ws === 'function') meshMod = mod;
             }
+            if (!popUpMod && s.includes('clearAllPopUps') && s.includes('BinaryChoice')) {
+                popUpMod = wpReq(id);
+            }
             if ((!startRaveFn || !selectContentFn) && s.includes('MESH _handleSelectContent')) {
                 const mod = wpReq(id);
                 for (const k of Object.keys(mod || {})) {
@@ -525,11 +541,29 @@ async function initBridge() {
                     if (!startRaveFn && fs.includes('HOME JOIN RESPONSE')) startRaveFn = f;
                 }
             }
-            if (apiMod && likedMod && meshMod && startRaveFn && selectContentFn) break;
+            if (apiMod && likedMod && meshMod && popUpMod && startRaveFn && selectContentFn) break;
         }
 
-        window.__raveLikedPlayer = { store, apiMod, likedMod, meshMod, startRaveFn, selectContentFn };
-        return { ok: true, meshId: store.getState()?.mesh?.meshId || null, hasApi: !!apiMod, hasSelectContent: !!selectContentFn };
+        if (!leaderSkipFn && meshMod) {
+            for (const k of Object.keys(meshMod)) {
+                const f = meshMod[k];
+                if (typeof f !== 'function') continue;
+                const fs = Function.prototype.toString.call(f);
+                if (fs.includes('9999999H') || fs.includes('leader skipped it')) {
+                    leaderSkipFn = f;
+                    break;
+                }
+            }
+        }
+
+        window.__raveLikedPlayer = { store, apiMod, likedMod, meshMod, popUpMod, startRaveFn, selectContentFn, leaderSkipFn };
+        return {
+            ok: true,
+            meshId: store.getState()?.mesh?.meshId || null,
+            hasApi: !!apiMod,
+            hasSelectContent: !!selectContentFn,
+            hasLeaderSkip: !!leaderSkipFn
+        };
     })()`, 25000);
 
     if (!res || res.error) throw new Error(res?.error || 'Не удалось инициализировать мост Rave');
@@ -621,109 +655,204 @@ async function playItemAt(index) {
     const safeUrl = JSON.stringify(item.url);
     const safeTitle = JSON.stringify(item.title || item.url);
 
-    // 1. Internal Rave URLs -> native in-room switch or startRaveFromResourceUrl
-    if (!item.isExternal) {
-        const nativeRes = await evalInApp(`(async () => {
-            const { store, likedMod, startRaveFn } = window.__raveLikedPlayer || {};
-            if (!store) return { method: 'none' };
-            const st = store.getState();
-            const meshId = st?.mesh?.meshId || null;
-            const inCache = !!st?.legacyResources?.legacyResourceCache?.[${safeUrl}];
-            if (meshId && inCache && likedMod && typeof likedMod.Aq === 'function') {
-                await store.dispatch(likedMod.Aq(${safeUrl}, 0));
-                return { method: 'in-room', meshId };
-            }
-            if (typeof startRaveFn === 'function') {
-                await store.dispatch(startRaveFn(${safeUrl}));
-                const newMeshId = store.getState()?.mesh?.meshId || null;
-                return { method: 'startRave', meshId: newMeshId };
-            }
-            return { method: 'deeplink', meshId };
-        })()`, 25000);
-
-        state.meshId = nativeRes?.meshId || state.meshId;
-
-        if (nativeRes?.method === 'in-room') {
-            log(`[▶ В комнате] #${currentIndex + 1}/${playlist.length}: ${item.title.slice(0, 48)}`);
-            return;
-        }
-        if (nativeRes?.method === 'startRave') {
-            publicSetForMeshId = null;
-            log(`[▶ Создал комнату] #${currentIndex + 1}/${playlist.length}: ${item.title.slice(0, 46)}`);
-            return;
-        }
-    }
-
-    // 2. External web URLs (YouTube, Pornhub, XVideos, XHamster, VK, Rutube, etc.) -> Rave's native 0xd4c1.dx (scrapes & plays in-room!)
+    // Universal native playback via 0xd4c1.dx (selectContentFn) with 'front':
+    // - From lobby: creates a new room (LNGE -> ensurePublicRoom promotes to PUBLIC + PLAY)
+    // - Already in a room: casts vote + queues at front, waits for server vote confirmation, then calls leaderSkipFn (0x20ca.X) so Rave immediately switches to the new video!
     try {
-        const webRes = await evalInApp(`(async () => {
-            const { store, selectContentFn } = window.__raveLikedPlayer || {};
-            if (!store || typeof selectContentFn !== 'function') return { method: 'none' };
-            await store.dispatch(selectContentFn({
-                url: ${safeUrl},
-                title: ${safeTitle},
-                author: '',
-                duration: '',
-                provider: '',
-                thumbnail: ''
-            }));
-            const st = store.getState();
-            return { method: 'selectContent', meshId: st?.mesh?.meshId || null };
-        })()`, 30000);
+        const playRes = await evalInApp(`(async () => {
+            const { store, selectContentFn, startRaveFn, leaderSkipFn, popUpMod } = window.__raveLikedPlayer || {};
+            if (!store) return { method: 'none' };
 
-        if (webRes?.method === 'selectContent') {
-            if (!state.meshId && webRes.meshId) publicSetForMeshId = null;
-            state.meshId = webRes.meshId || state.meshId;
-            log(`[▶ ${item.provider}] #${currentIndex + 1}/${playlist.length}: ${item.title.slice(0, 48)}`);
+            const clearAllPopUps = () => {
+                try {
+                    const fn = popUpMod?.Ay?.actions?.clearAllPopUps || popUpMod?.yl;
+                    if (typeof fn === 'function') store.dispatch(fn());
+                    else store.dispatch({ type: 'popUp/clearAllPopUps' });
+                } catch (_) {}
+            };
+
+            // Auto-handle Resume popup (popUpType === 'Options' -> click last option "Start from beginning") & BinaryChoice popup
+            const autoDismissPopUp = () => {
+                try {
+                    const pu = store.getState()?.popUp;
+                    if (!pu || !pu.popUpType || pu.popUpType === 'None' || !pu.content) return false;
+                    if (Array.isArray(pu.content.options) && pu.content.options.length > 0) {
+                        const lastOpt = pu.content.options[pu.content.options.length - 1];
+                        if (typeof lastOpt?.onClick === 'function') {
+                            lastOpt.onClick();
+                            clearAllPopUps();
+                            return true;
+                        }
+                    }
+                    if (typeof pu.content.rejectFunction === 'function') {
+                        pu.content.rejectFunction();
+                        clearAllPopUps();
+                        return true;
+                    }
+                    if (typeof pu.content.confirmFunction === 'function') {
+                        pu.content.confirmFunction();
+                        clearAllPopUps();
+                        return true;
+                    }
+                } catch (_) {}
+                return false;
+            };
+            // Discard any stale popup left over from before switching
+            clearAllPopUps();
+            const popTimer = setInterval(autoDismissPopUp, 400);
+
+            try {
+                const stBefore = store.getState();
+                const wasInMesh = !!stBefore?.mesh?.meshId;
+                const prevVoteUrl = stBefore?.mesh?.myVote?.resourceUrl || stBefore?.mesh?.myVote?.url || null;
+
+                if (typeof selectContentFn === 'function') {
+                    await store.dispatch(selectContentFn(
+                        {
+                            url: ${safeUrl},
+                            title: ${safeTitle},
+                            author: '',
+                            duration: '',
+                            provider: '',
+                            thumbnail: ''
+                        },
+                        undefined,
+                        undefined,
+                        'front'
+                    ));
+
+                    // If we were already inside a room, dx casts myVote + adds to front of queue,
+                    // so trigger leaderSkipFn (0x20ca.X) once server confirms our vote!
+                    let skipped = false;
+                    if (wasInMesh) {
+                        // Wait up to 3.5s for server to confirm our new myVote (!mv.isLocal)
+                        for (let i = 0; i < 14; i++) {
+                            const mv = store.getState()?.mesh?.myVote;
+                            const mvUrl = mv?.resourceUrl || mv?.url || null;
+                            if (mv && !mv.isLocal && (!prevVoteUrl || mvUrl !== prevVoteUrl || i >= 4)) break;
+                            await new Promise(r => setTimeout(r, 250));
+                        }
+                        const stNow = store.getState();
+                        const mNow = stNow?.mesh || {};
+                        const hasVote = !!mNow.myVote;
+                        const statusNow = mNow.meshStateStatus;
+                        if (hasVote && mNow.isLeader && statusNow !== 'VOTE' && statusNow !== 'LNGE' && typeof leaderSkipFn === 'function') {
+                            store.dispatch(leaderSkipFn());
+                            skipped = true;
+                        }
+                    }
+
+                    const st = store.getState();
+                    return {
+                        method: 'selectContent',
+                        wasInMesh,
+                        skipped,
+                        meshId: st?.mesh?.meshId || null,
+                        status: st?.mesh?.meshStateStatus || null
+                    };
+                }
+                if (${!item.isExternal} && typeof startRaveFn === 'function') {
+                    await store.dispatch(startRaveFn(${safeUrl}));
+                    const st = store.getState();
+                    return { method: 'startRave', wasInMesh, skipped: false, meshId: st?.mesh?.meshId || null };
+                }
+                return { method: 'none' };
+            } finally {
+                clearInterval(popTimer);
+            }
+        })()`, 40000);
+
+        if (playRes?.method === 'selectContent' || playRes?.method === 'startRave') {
+            if (playRes.meshId && playRes.meshId !== state.meshId) {
+                publicSetForMeshId = null;
+            }
+            state.meshId = playRes.meshId || state.meshId;
+            log(`[▶ ${item.provider}${playRes.skipped ? ' ⏭' : ''}] #${currentIndex + 1}/${playlist.length}: ${item.title.slice(0, 46)}`);
             return;
         }
     } catch (e) {
-        log(`[selectContent fallback]: ${e.message}`);
+        log(`[Ошибка запуска #${currentIndex + 1}]: ${e.message}`);
     }
 
-    // 3. Last-resort fallback: rave://video/
+    // Last-resort fallback: rave://video/
     publicSetForMeshId = null;
     const encoded = encodeURIComponent(item.url);
     const profileArg = config.profileDir ? `--user-data-dir="${config.profileDir}"` : '';
     const cmd = `start "" "${RAVE_PATH}" ${profileArg} "rave://video/${encoded}"`;
     exec(cmd);
-    log(`[▶ ${item.provider}] #${currentIndex + 1}/${playlist.length}: ${item.title.slice(0, 48)}`);
+    log(`[▶ ${item.provider} (fallback)] #${currentIndex + 1}/${playlist.length}: ${item.title.slice(0, 44)}`);
 }
 
 async function ensurePublicRoom() {
-    if (!config.publicRoom || cliDryRun) return;
+    if (cliDryRun) return;
     if (state.meshId && publicSetForMeshId === state.meshId) return;
     try {
+        const wantPublic = !!config.publicRoom;
+        const wantLeader = config.leaderOnlyPlayback !== false;
         const res = await evalInApp(`(async () => {
             const { store, meshMod } = window.__raveLikedPlayer || {};
             if (!store || !meshMod || typeof meshMod.Ws !== 'function') return { skipped: true };
             const st = store.getState();
-            const meshId = st?.mesh?.meshId;
-            const curPrivacy = st?.mesh?.meshStatePrivacyMode;
-            const privInit = !!st?.mesh?.isPrivacyInitialized;
+            const m = st?.mesh || {};
+            const meshId = m.meshId;
+            const curPrivacy = m.meshStatePrivacyMode;
+            const curPlayMode = m.meshStatePlayMode;
+            const privInit = !!m.privacyInitialized;
+            const isLeader = !!m.isLeader;
             if (!meshId) return { meshId: null, curPrivacy };
-            if (curPrivacy === 'PUBLIC' && privInit) return { meshId, curPrivacy, alreadyPublic: true };
-            const pubEnum = meshMod.UV;
-            const pubVal = (pubEnum && pubEnum.PUBLIC !== undefined) ? pubEnum.PUBLIC : 0;
-            const payload = { privacy: pubVal };
-            const ms = st?.meshSettings;
-            if (!privInit && ms) {
-                if (meshMod['d$'] && ms.initPlayback !== undefined) payload.playback = meshMod['d$'][ms.initPlayback];
-                if (meshMod.ao && ms.initVoip !== undefined) payload.voip = meshMod.ao[ms.initVoip];
+
+            const wantPub = ${wantPublic};
+            const wantLead = ${wantLeader};
+            if (privInit && m.meshStateStatus !== 'LNGE' && (!wantPub || curPrivacy === 'PUBLIC') && (!wantLead || curPlayMode === 'LEADER')) {
+                return { meshId, curPrivacy, confirmed: true, alreadyDone: true };
             }
-            await store.dispatch(meshMod.Ws(payload));
+            // Wait until room join finishes (isLeader === true) so server never rejects with Unauthorized
+            if (!isLeader) return { meshId, curPrivacy, waitingForLeader: true };
+
+            const pubEnum = meshMod.UV || { PUBLIC: 0, LOCAL: 1, FRIEND: 2, INVITE: 3 };
+            const playEnum = meshMod['d$'] || { LEADER: 0, AUTOPLAY: 1, QUICKPLAY: 2, VOTE: 3 };
+            const ms = st?.meshSettings;
+            const targetPrivacy = wantPub
+                ? (pubEnum.PUBLIC !== undefined ? pubEnum.PUBLIC : 0)
+                : (pubEnum[ms?.initPrivacy] !== undefined ? pubEnum[ms.initPrivacy] : 2);
+            const payload = { privacy: targetPrivacy };
+            if (wantLead) {
+                payload.playback = playEnum.LEADER !== undefined ? playEnum.LEADER : 0;
+            } else if (!privInit && ms && ms.initPlayback !== undefined && playEnum[ms.initPlayback] !== undefined) {
+                payload.playback = playEnum[ms.initPlayback];
+            }
+            if (!privInit && ms && meshMod.ao && ms.initVoip !== undefined) {
+                payload.voip = meshMod.ao[ms.initVoip];
+            }
+            let apiOk = false;
+            try {
+                const wsRes = await store.dispatch(meshMod.Ws(payload));
+                apiOk = wsRes !== undefined ? !!wsRes : true;
+            } catch (_) {
+                apiOk = false;
+            }
+            if (!apiOk) return { meshId, curPrivacy, confirmed: false };
             try {
                 const setInit = meshMod.Ay?.actions?.setPrivacyInitialized;
                 if (typeof setInit === 'function') store.dispatch(setInit(true));
             } catch (_) {}
-            return { meshId, curPrivacy, switchedToPublic: true };
+            await new Promise(r => setTimeout(r, 400));
+            const after = store.getState()?.mesh || {};
+            return {
+                meshId,
+                curPrivacy: after.meshStatePrivacyMode || (wantPub ? 'PUBLIC' : curPrivacy),
+                confirmed: !!after.privacyInitialized || apiOk,
+                switchedToPublic: wantPub && apiOk
+            };
         })()`, 10000);
-        if (res?.meshId) {
+        if (res?.meshId && res?.confirmed) {
             publicSetForMeshId = res.meshId;
-            state.privacyMode = (res.switchedToPublic || res.alreadyPublic) ? 'PUBLIC' : res.curPrivacy;
+            state.privacyMode = res.curPrivacy || (config.publicRoom ? 'PUBLIC' : state.privacyMode);
+        } else if (res?.curPrivacy) {
+            state.privacyMode = res.curPrivacy;
         }
         if (res?.switchedToPublic) {
-            log('Комната переключена в режим PUBLIC (открыта для всех)!');
+            log('Комната: PUBLIC + LEADER (гости не перебивают плейлист)!');
         }
     } catch (_) {}
 }
@@ -1011,7 +1140,7 @@ async function checkPlayback() {
 
             // Compute live synced mesh position (meshStatePosition only updates on state change!)
             let liveMeshPos = Number(m.meshStatePosition) || 0;
-            if (status === 'PLAYING' && m.meshStateTime > 0) {
+            if ((status === 'PLAY' || status === 'PLAYING') && m.meshStateTime > 0) {
                 const dt = (Date.now() / 1000) - Number(m.meshStateTime);
                 if (dt > 0 && dt < 36000) liveMeshPos += dt * speed;
             }
@@ -1091,7 +1220,8 @@ async function checkPlayback() {
                 (item.url.includes('viewkey=') && info.metaWebUrl.includes(item.url.split('viewkey=')[1].split('&')[0])) ||
                 (item.url.includes('v=') && info.metaWebUrl.includes(item.url.split('v=')[1].split('&')[0]))
             ));
-            if (!videoConfirmedStarted && (urlChangedFromPrev || webUrlMatches || (info.source === 'video' && info.currentTime >= 0 && info.currentTime < 30 && elapsedSec >= 4))) {
+            const coldStartPlaying = !prevMeshVideoUrl && info.source === 'video' && info.currentTime >= 0 && info.currentTime < 30 && elapsedSec >= 4;
+            if (!videoConfirmedStarted && (urlChangedFromPrev || webUrlMatches || coldStartPlaying)) {
                 videoConfirmedStarted = true;
                 confirmedMeshVideoUrl = info.meshVideoUrl;
             }
@@ -1099,7 +1229,7 @@ async function checkPlayback() {
 
         // Always keep console UI title & timer 100% synced with Rave's real player!
         if (info) {
-            if (info.metaTitle && (item.title === item.url || videoConfirmedStarted)) {
+            if (info.metaTitle && videoConfirmedStarted) {
                 item.title = info.metaTitle;
             }
             const parsedMetaDur = parseIsoDuration(info.metaDur);
@@ -1126,9 +1256,23 @@ async function checkPlayback() {
 
         if (!isPastMinPlay) return;
 
-        // === END-OF-VIDEO DETECTION (4 synchronized triggers) ===
+        // Dead-link / failed-start recovery: if after 45s we still aren't in a room or the new video never started, skip to next!
+        if (!videoConfirmedStarted && elapsedSec >= 45) {
+            log(`Видео #${currentIndex + 1} не загрузилось за 45с -> пробую следующее...`);
+            await playItemAt(currentIndex + 1);
+            return;
+        }
+
+        // === END-OF-VIDEO DETECTION (6 synchronized triggers) ===
         if (info && videoConfirmedStarted) {
             const realDur = state.duration || item.durationSec || 0;
+
+            // Trigger 0: Rave entered post-video VOTE screen! Cast our vote for next video immediately!
+            if (info.status === 'VOTE') {
+                log('Видео завершилось (экран VOTE) -> включаю следующее...');
+                await playItemAt(currentIndex + 1);
+                return;
+            }
 
             // Trigger 1: Native HTML5 <video> 'ended' event fired after we started this video!
             if (info.endedEventAt && info.endedEventAt > lastSwitchAt + 5000) {
