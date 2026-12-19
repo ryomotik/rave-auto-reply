@@ -46,7 +46,8 @@ if not errorlevel 1 (
     taskkill /F /IM Rave.exe >nul 2>&1
     ping 127.0.0.1 -n 3 >nul
 )
-start "" "%RAVE_EXE%" --remote-debugging-port=9229
+rem Launch Rave fully detached with null stdio so Electron logs never spam this console window
+node -e "const {spawn}=require('child_process');const p=spawn(process.env.RAVE_EXE,['--remote-debugging-port=9229'],{detached:true,stdio:'ignore'});p.unref();"
 
 set "TRIES=0"
 :wait_loop
