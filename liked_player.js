@@ -18,6 +18,13 @@ const RAVE_PATH = path.join(process.env.LOCALAPPDATA, 'Programs', 'rave-desktop'
 const cliOnce = process.argv.includes('--once');
 const cliDryRun = process.argv.includes('--dry-run');
 
+process.on('uncaughtException', (err) => {
+    try { log(`[Исключение]: ${err?.message || err}`); } catch (_) {}
+});
+process.on('unhandledRejection', (err) => {
+    try { log(`[Promise ошибка]: ${err?.message || err}`); } catch (_) {}
+});
+
 let config = loadConfig();
 let ws = null;
 let rl = null;
@@ -35,6 +42,14 @@ let prevMeshVideoUrl = null;
 let confirmedMeshVideoUrl = null;
 let videoConfirmedStarted = false;
 let maxObservedTime = 0;
+let lastProgressTime = -1;
+let lastProgressAt = 0;
+let lastNudgeAt = 0;
+let preVotedIndex = null;
+let preVoteAttempted = false;
+let isSwitching = false;
+let consecutiveFailures = 0;
+let consecutiveEvalErrors = 0;
 let lastChatTimerAt = 0;
 let chatMsgIndex = 0;
 let knownRoomId = null;
@@ -119,9 +134,19 @@ function ensurePlaylistFile() {
 
 function log(msg) {
     const ts = new Date().toLocaleTimeString('ru-RU');
-    state.logs.push(`[${ts}] ${msg}`);
+    const line = `[${ts}] ${msg}`;
+    state.logs.push(line);
     if (state.logs.length > 7) state.logs.shift();
     state.status = msg;
+    try {
+        const logPath = path.join(APP_DIR, 'player.log');
+        fs.appendFileSync(logPath, `${new Date().toISOString()} ${msg}\n`, 'utf-8');
+        const st = fs.statSync(logPath);
+        if (st.size > 128 * 1024) {
+            const tail = fs.readFileSync(logPath, 'utf-8').split(/\r?\n/).slice(-200).join('\n') + '\n';
+            fs.writeFileSync(logPath, tail, 'utf-8');
+        }
+    } catch (_) {}
 }
 
 function sleep(ms) {
@@ -626,12 +651,79 @@ async function loadActiveSource() {
     return await loadRaveLiked();
 }
 
-async function playItemAt(index) {
+async function preVoteNextVideo(nextIdx) {
+    if (cliDryRun || isSwitching || playlist.length <= 1) return false;
+    const nextItem = playlist[((nextIdx % playlist.length) + playlist.length) % playlist.length];
+    if (!nextItem) return false;
+    const safeUrl = JSON.stringify(nextItem.url);
+    const safeTitle = JSON.stringify(nextItem.title || nextItem.url);
+    try {
+        const res = await evalInApp(`(async () => {
+            const { store, selectContentFn, popUpMod } = window.__raveLikedPlayer || {};
+            if (!store || typeof selectContentFn !== 'function') return { ok: false };
+            const clearAllPopUps = () => {
+                try {
+                    const fn = popUpMod?.Ay?.actions?.clearAllPopUps || popUpMod?.yl;
+                    if (typeof fn === 'function') store.dispatch(fn());
+                    else store.dispatch({ type: 'popUp/clearAllPopUps' });
+                } catch (_) {}
+            };
+            const popTimer = setInterval(() => {
+                try {
+                    const pu = store.getState()?.popUp;
+                    if (!pu || !pu.popUpType || pu.popUpType === 'None' || !pu.content) return;
+                    if (Array.isArray(pu.content.options) && pu.content.options.length > 0) {
+                        const lastOpt = pu.content.options[pu.content.options.length - 1];
+                        if (typeof lastOpt?.onClick === 'function') { lastOpt.onClick(); clearAllPopUps(); }
+                    }
+                } catch (_) {}
+            }, 400);
+            try {
+                await store.dispatch(selectContentFn(
+                    { url: ${safeUrl}, title: ${safeTitle}, author: '', duration: '', provider: '', thumbnail: '' },
+                    undefined, undefined, 'front'
+                ));
+                for (let i = 0; i < 12; i++) {
+                    const mv = store.getState()?.mesh?.myVote;
+                    if (mv && !mv.isLocal) return { ok: true };
+                    await new Promise(r => setTimeout(r, 250));
+                }
+                return { ok: !!store.getState()?.mesh?.myVote };
+            } finally {
+                clearInterval(popTimer);
+            }
+        })()`, 25000);
+        if (res?.ok) {
+            preVotedIndex = ((nextIdx % playlist.length) + playlist.length) % playlist.length;
+            log(`[Очередь] Подготовлено следующее #${preVotedIndex + 1}/${playlist.length}`);
+            return true;
+        }
+    } catch (_) {}
+    return false;
+}
+
+async function playItemAt(index, opts = {}) {
+    if (playlist.length === 0 || isSwitching) return;
+    isSwitching = true;
+    try {
+        await _playItemAtImpl(index, opts);
+    } finally {
+        isSwitching = false;
+    }
+}
+
+async function _playItemAtImpl(index, opts = {}) {
     if (playlist.length === 0) return;
     currentIndex = ((index % playlist.length) + playlist.length) % playlist.length;
     const item = playlist[currentIndex];
-    startedAt = Date.now();
-    lastSwitchAt = Date.now();
+    const now = Date.now();
+    startedAt = now;
+    lastSwitchAt = now;
+    lastProgressTime = -1;
+    lastProgressAt = now;
+    lastNudgeAt = 0;
+    preVotedIndex = null;
+    preVoteAttempted = false;
     confirmedMeshVideoUrl = null;
     videoConfirmedStarted = false;
     maxObservedTime = 0;
@@ -656,8 +748,8 @@ async function playItemAt(index) {
     const safeTitle = JSON.stringify(item.title || item.url);
 
     // Universal native playback via 0xd4c1.dx (selectContentFn) with 'front':
-    // - From lobby: creates a new room (LNGE -> ensurePublicRoom promotes to PUBLIC + PLAY)
-    // - Already in a room: casts vote + queues at front, waits for server vote confirmation, then calls leaderSkipFn (0x20ca.X) so Rave immediately switches to the new video!
+    // - From lobby: creates a new room (LNGE -> ensurePublicRoom promotes to PUBLIC + LEADER + PLAY)
+    // - Already in a room: casts vote + queues at front, waits for server vote confirmation, then safely calls leaderSkipFn (0x20ca.X) ONLY if Rave is still playing the OLD video!
     try {
         const playRes = await evalInApp(`(async () => {
             const { store, selectContentFn, startRaveFn, leaderSkipFn, popUpMod } = window.__raveLikedPlayer || {};
@@ -704,6 +796,7 @@ async function playItemAt(index) {
             try {
                 const stBefore = store.getState();
                 const wasInMesh = !!stBefore?.mesh?.meshId;
+                const startMeshUrl = stBefore?.mesh?.meshStateVideoUrl || null;
                 const prevVoteUrl = stBefore?.mesh?.myVote?.resourceUrl || stBefore?.mesh?.myVote?.url || null;
 
                 if (typeof selectContentFn === 'function') {
@@ -722,27 +815,43 @@ async function playItemAt(index) {
                     ));
 
                     // If we were already inside a room, dx casts myVote + adds to front of queue,
-                    // so trigger leaderSkipFn (0x20ca.X) once server confirms our vote!
+                    // so trigger leaderSkipFn (0x20ca.X) once server confirms our vote — ONLY if still on OLD video (never skip a newly loading WAIT video!)
                     let skipped = false;
+                    let voteOk = false;
                     if (wasInMesh) {
-                        // Wait up to 3.5s for server to confirm our new myVote (!mv.isLocal)
                         for (let i = 0; i < 14; i++) {
-                            const mv = store.getState()?.mesh?.myVote;
+                            const mCur = store.getState()?.mesh || {};
+                            // If Rave already transitioned to the new video while we waited (e.g. from VOTE -> WAIT), we're done!
+                            if (startMeshUrl && mCur.meshStateVideoUrl && mCur.meshStateVideoUrl !== startMeshUrl) {
+                                voteOk = true;
+                                break;
+                            }
+                            const mv = mCur.myVote;
                             const mvUrl = mv?.resourceUrl || mv?.url || null;
-                            if (mv && !mv.isLocal && (!prevVoteUrl || mvUrl !== prevVoteUrl || i >= 4)) break;
+                            if (mv && !mv.isLocal && (!prevVoteUrl || mvUrl !== prevVoteUrl || i >= 4)) {
+                                voteOk = true;
+                                break;
+                            }
                             await new Promise(r => setTimeout(r, 250));
                         }
                         const stNow = store.getState();
                         const mNow = stNow?.mesh || {};
                         const hasVote = !!mNow.myVote;
                         const statusNow = mNow.meshStateStatus;
-                        if (hasVote && mNow.isLeader && statusNow !== 'VOTE' && statusNow !== 'LNGE' && typeof leaderSkipFn === 'function') {
+                        const stillOnOldVideo = !startMeshUrl || mNow.meshStateVideoUrl === startMeshUrl;
+                        if (hasVote) voteOk = true;
+                        if (hasVote && mNow.isLeader && stillOnOldVideo && (statusNow === 'PLAY' || statusNow === 'PAUS' || statusNow === 'PAUSED') && typeof leaderSkipFn === 'function') {
                             store.dispatch(leaderSkipFn());
                             skipped = true;
+                        } else if (!voteOk && stillOnOldVideo) {
+                            return { method: 'failed', reason: 'video-unavailable', meshId: mNow.meshId || null, status: statusNow || null };
                         }
                     }
 
                     const st = store.getState();
+                    if (!wasInMesh && !st?.mesh?.meshId) {
+                        return { method: 'failed', reason: 'room-not-created', meshId: null };
+                    }
                     return {
                         method: 'selectContent',
                         wasInMesh,
@@ -762,7 +871,21 @@ async function playItemAt(index) {
             }
         })()`, 40000);
 
+        if (playRes?.method === 'failed') {
+            consecutiveFailures++;
+            log(`[Пропуск #${currentIndex + 1}]: ссылка не открылась (${playRes.reason})`);
+            if (consecutiveFailures < Math.min(playlist.length, 5)) {
+                await sleep(2500);
+                await _playItemAtImpl(currentIndex + 1, opts);
+            } else {
+                log('Слишком много недоступных ссылок подряд — пауза 15с перед повтором...');
+                consecutiveFailures = 0;
+            }
+            return;
+        }
+
         if (playRes?.method === 'selectContent' || playRes?.method === 'startRave') {
+            consecutiveFailures = 0;
             if (playRes.meshId && playRes.meshId !== state.meshId) {
                 publicSetForMeshId = null;
             }
@@ -1116,7 +1239,7 @@ async function handleRoomChatFeatures() {
 }
 
 async function checkPlayback() {
-    if (currentIndex === -1 || playlist.length === 0) return;
+    if (currentIndex === -1 || playlist.length === 0 || isSwitching) return;
     await ensurePublicRoom();
     await handleRoomChatFeatures();
     const item = playlist[currentIndex];
@@ -1131,6 +1254,9 @@ async function checkPlayback() {
             const meshVideoUrl = m.meshStateVideoUrl || null;
             const status = m.meshStateStatus || 'UNKNOWN';
             const speed = Number(m.meshStatePlaybackSpeed) || 1;
+            const hasMyVote = !!m.myVote;
+            const videoPlayerError = !!m.videoPlayerError;
+            const isLeader = !!m.isLeader;
             const meta = m.currentVideoMetadata || null;
             const cm = meta?.contentMetadata || null;
             const rd = meta?.resource?.data || null;
@@ -1178,6 +1304,11 @@ async function checkPlayback() {
                     meshId,
                     meshVideoUrl,
                     status,
+                    isLeader,
+                    hasMyVote,
+                    videoPlayerError,
+                    videoErrorCode: realVideo.error?.code || 0,
+                    readyState: realVideo.readyState,
                     metaTitle,
                     metaDur,
                     metaWebUrl,
@@ -1195,6 +1326,11 @@ async function checkPlayback() {
                 meshId,
                 meshVideoUrl,
                 status,
+                isLeader,
+                hasMyVote,
+                videoPlayerError,
+                videoErrorCode: 0,
+                readyState: -1,
                 metaTitle,
                 metaDur,
                 metaWebUrl,
@@ -1203,11 +1339,12 @@ async function checkPlayback() {
                 currentTime: Math.round(liveMeshPos),
                 duration: 0,
                 ended: false,
-                paused: status === 'PAUSED' || status === 'WAIT',
+                paused: status === 'PAUS' || status === 'PAUSED' || status === 'WAIT',
                 liveMeshPos: Math.round(liveMeshPos)
             };
         })()`, 5000);
 
+        consecutiveEvalErrors = 0;
         if (info?.meshId) state.meshId = info.meshId;
 
         const isPastMinPlay = (now - lastSwitchAt) >= (config.minVideoPlaySec * 1000);
@@ -1224,6 +1361,8 @@ async function checkPlayback() {
             if (!videoConfirmedStarted && (urlChangedFromPrev || webUrlMatches || coldStartPlaying)) {
                 videoConfirmedStarted = true;
                 confirmedMeshVideoUrl = info.meshVideoUrl;
+                lastProgressTime = info.currentTime;
+                lastProgressAt = now;
             }
         }
 
@@ -1240,6 +1379,10 @@ async function checkPlayback() {
                 if (videoConfirmedStarted) {
                     item.durationSec = info.duration;
                     if (info.currentTime > maxObservedTime) maxObservedTime = info.currentTime;
+                    if ((info.status === 'PLAY' || info.status === 'PLAYING') && !info.paused && info.currentTime !== lastProgressTime && info.currentTime > 0) {
+                        lastProgressTime = info.currentTime;
+                        lastProgressAt = now;
+                    }
                 }
             } else {
                 const dur = parsedMetaDur > 5 ? parsedMetaDur : (item.durationSec || 0);
@@ -1256,6 +1399,13 @@ async function checkPlayback() {
 
         if (!isPastMinPlay) return;
 
+        // Immediate recovery if Rave is stuck idle on VOTE screen with no active vote!
+        if (info && info.status === 'VOTE' && !info.hasMyVote && elapsedSec >= 15) {
+            log('Комната на экране VOTE без голоса -> включаю следующее видео...');
+            await playItemAt(currentIndex + 1);
+            return;
+        }
+
         // Dead-link / failed-start recovery: if after 45s we still aren't in a room or the new video never started, skip to next!
         if (!videoConfirmedStarted && elapsedSec >= 45) {
             log(`Видео #${currentIndex + 1} не загрузилось за 45с -> пробую следующее...`);
@@ -1263,11 +1413,43 @@ async function checkPlayback() {
             return;
         }
 
-        // === END-OF-VIDEO DETECTION (6 synchronized triggers) ===
+        // === PLAYBACK SYNC, PRE-VOTING, STALL WATCHDOG & END-OF-VIDEO DETECTION ===
         if (info && videoConfirmedStarted) {
             const realDur = state.duration || item.durationSec || 0;
+            const stalledSec = Math.floor((now - lastProgressAt) / 1000);
 
-            // Trigger 0: Rave entered post-video VOTE screen! Cast our vote for next video immediately!
+            // Seamless native handoff check: did Rave switch to our pre-voted next video?
+            if (confirmedMeshVideoUrl && info.meshVideoUrl && info.meshVideoUrl !== 'UNKNOWN' && info.meshVideoUrl !== confirmedMeshVideoUrl) {
+                if (preVotedIndex !== null) {
+                    currentIndex = preVotedIndex;
+                    preVotedIndex = null;
+                    preVoteAttempted = false;
+                    startedAt = now;
+                    lastSwitchAt = now;
+                    lastProgressTime = -1;
+                    lastProgressAt = now;
+                    lastNudgeAt = 0;
+                    maxObservedTime = 0;
+                    prevMeshVideoUrl = confirmedMeshVideoUrl;
+                    confirmedMeshVideoUrl = info.meshVideoUrl;
+                    videoConfirmedStarted = true;
+                    const newItem = playlist[currentIndex];
+                    if (info.metaTitle && newItem) newItem.title = info.metaTitle;
+                    log(`[▶ Автопереход] #${currentIndex + 1}/${playlist.length}: ${(newItem?.title || '').slice(0, 46)}`);
+                    return;
+                }
+                log('Rave переключил видео (конец трека) -> включаю следующее из списка...');
+                await playItemAt(currentIndex + 1);
+                return;
+            }
+
+            // Pre-vote the next video 20 seconds before natural end so Rave transitions seamlessly with ZERO VOTE screen!
+            if (playlist.length > 1 && !preVoteAttempted && realDur >= 35 && info.source === 'video' && (info.status === 'PLAY' || info.status === 'PLAYING') && info.currentTime >= realDur - 20 && info.currentTime < realDur - 5) {
+                preVoteAttempted = true;
+                await preVoteNextVideo(currentIndex + 1);
+            }
+
+            // Trigger 0: Rave entered post-video VOTE screen!
             if (info.status === 'VOTE') {
                 log('Видео завершилось (экран VOTE) -> включаю следующее...');
                 await playItemAt(currentIndex + 1);
@@ -1276,28 +1458,26 @@ async function checkPlayback() {
 
             // Trigger 1: Native HTML5 <video> 'ended' event fired after we started this video!
             if (info.endedEventAt && info.endedEventAt > lastSwitchAt + 5000) {
-                log('Видео завершилось (событие ended) -> следующее...');
-                await playItemAt(currentIndex + 1);
-                return;
+                // If we pre-voted, give Rave up to 8s to finish its native handoff before forcing switch
+                if (preVotedIndex === null || (now - info.endedEventAt) >= 8000) {
+                    log('Видео завершилось (событие ended) -> следующее...');
+                    await playItemAt(currentIndex + 1);
+                    return;
+                }
             }
 
-            // Trigger 2: <video> is ended or within 4 seconds of its exact real duration
+            // Trigger 2: <video> is ended or within 4 seconds of its exact real duration (if not pre-voted, or pre-vote handoff stalled)
             if (info.source === 'video' && (info.ended || (info.duration > 10 && info.currentTime >= info.duration - 4))) {
-                log(`Видео дошло до конца (${formatTime(info.currentTime)}/${formatTime(info.duration)}) -> следующее...`);
-                await playItemAt(currentIndex + 1);
-                return;
+                if (preVotedIndex === null || stalledSec >= 12) {
+                    log(`Видео дошло до конца (${formatTime(info.currentTime)}/${formatTime(info.duration)}) -> следующее...`);
+                    await playItemAt(currentIndex + 1);
+                    return;
+                }
             }
 
             // Trigger 3: Rave rewound video back to 0:00 (WAIT/PAUSED) right after reaching near the end!
             if (realDur > 25 && maxObservedTime >= realDur - 20 && info.currentTime <= 5) {
                 log('Видео завершилось и сбросилось в 00:00 -> следующее...');
-                await playItemAt(currentIndex + 1);
-                return;
-            }
-
-            // Trigger 4: Rave auto-advanced to a random recommendation after our video ended!
-            if (confirmedMeshVideoUrl && info.meshVideoUrl && info.meshVideoUrl !== 'UNKNOWN' && info.meshVideoUrl !== confirmedMeshVideoUrl) {
-                log('Rave переключил видео (конец трека) -> включаю следующее из списка...');
                 await playItemAt(currentIndex + 1);
                 return;
             }
@@ -1309,16 +1489,55 @@ async function checkPlayback() {
                 return;
             }
 
-            // Auto-resume if stuck paused mid-video (NOT when WAIT/0:00 after finish)
-            if (info.source === 'video' && info.paused && config.autoResume && info.currentTime > 2 && info.currentTime < info.duration - 5) {
+            // Protection A: Video player fatal error -> skip to next!
+            if ((info.videoPlayerError || info.videoErrorCode > 0) && elapsedSec >= 15) {
+                log(`Ошибка воспроизведения на #${currentIndex + 1} -> следующее...`);
+                await playItemAt(currentIndex + 1);
+                return;
+            }
+
+            // Protection B: Native Rave unpause if room is PAUS/PAUSED or player stuck mid-video (nudge via meshMod.jh + v.play())
+            const isStuckPaused = config.autoResume && (info.status === 'PAUS' || info.status === 'PAUSED' || (info.source === 'video' && info.paused && info.currentTime > 2 && info.currentTime < info.duration - 5));
+            const needsNudge = (isStuckPaused && (now - lastNudgeAt) >= 15000) || (stalledSec >= 35 && stalledSec < 75 && (now - lastNudgeAt) >= 20000);
+            if (needsNudge) {
+                lastNudgeAt = now;
                 await evalInApp(`(() => {
-                    const v = window.__raveLikedPlayer?.store?.getState()?.mesh?.foregroundVideoElement || document.querySelector('video.video-js');
+                    const { store, meshMod } = window.__raveLikedPlayer || {};
+                    const m = store?.getState()?.mesh;
+                    const v = m?.foregroundVideoElement || document.querySelector('video.video-js');
+                    if (m?.meshId && m?.isLeader && (m.meshStateStatus === 'PAUS' || m.meshStateStatus === 'PAUSED' || m.meshStateStatus === 'WAIT') && typeof meshMod?.jh === 'function') {
+                        const posSec = Math.max(0, Math.floor(v?.currentTime || m.meshStatePosition || 0));
+                        store.dispatch(meshMod.jh(m.meshId, 'PLAY', posSec, Math.floor(Date.now() / 1000)));
+                    }
                     if (v) v.play().catch(()=>{});
-                })()`, 3000);
+                })()`, 4000);
+            }
+
+            // Protection C: Stall Watchdog — if video froze / buffered forever / didn't move for 75s -> skip to next!
+            if (stalledSec >= 75) {
+                log(`Видео зависло на ${formatTime(state.currentTime)} (${stalledSec}с без движения) -> следующее...`);
+                await playItemAt(currentIndex + 1);
+                return;
+            }
+
+            // Protection D: Hard duration overrun guard — never hang past video duration + 45s!
+            if (realDur > 15 && elapsedSec >= realDur + 45) {
+                log(`Видео превысило длительность (${formatTime(elapsedSec)}/${formatTime(realDur)}) -> следующее...`);
+                await playItemAt(currentIndex + 1);
+                return;
             }
             return;
         }
-    } catch (_) {}
+    } catch (e) {
+        consecutiveEvalErrors++;
+        log(`[Связь с Rave]: ${e.message}`);
+        if (consecutiveEvalErrors >= 3) {
+            consecutiveEvalErrors = 0;
+            state.connected = false;
+            try { if (ws) ws.close(); } catch (_) {}
+            return;
+        }
+    }
 
     // Fallback ONLY if no video player element was accessible at all
     if ((now - lastSwitchAt) < (config.minVideoPlaySec * 1000)) return;
