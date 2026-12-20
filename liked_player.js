@@ -1931,7 +1931,9 @@ async function main() {
 
                 if (currentIndex === -1 && playlist.length > 0) {
                     const saved = getSavedResumeIndex();
-                    if (saved.resumed) log(`Продолжаю с сохранённого видео #${saved.index + 1}/${playlist.length}`);
+                    if (saved.resumed) log(`Продолжаю с сохранённого видео #${saved.index + 1}/${playlist.length}...`);
+                    else log(`Запускаю видео #1/${playlist.length}...`);
+                    renderUI();
                     await playItemAt(saved.index);
                 }
                 renderUI();
