@@ -37,6 +37,7 @@ let idleLogged = false;
 let friendQueue = [];
 let lastFriendFetchAt = 0;
 let lastFriendAcceptAt = 0;
+const markOnlyCooldown = new Map(); // threadId -> timestamp (avoid spamming markSeen on stuck server badges)
 
 const stats = {
     connected: false,
@@ -168,8 +169,8 @@ function log(message) {
     if (stats.recentLogs.length > 8) stats.recentLogs.shift();
     stats.lastAction = message;
     try {
-        if (fs.existsSync(LOG_PATH) && fs.statSync(LOG_PATH).size > 2 * 1024 * 1024) {
-            const tail = fs.readFileSync(LOG_PATH, 'utf-8').slice(-200000);
+        if (fs.existsSync(LOG_PATH) && fs.statSync(LOG_PATH).size > 256 * 1024) {
+            const tail = fs.readFileSync(LOG_PATH, 'utf-8').slice(-100000);
             fs.writeFileSync(LOG_PATH, tail, 'utf-8');
         }
         fs.appendFileSync(LOG_PATH, `[${new Date().toISOString()}] ${message}\n`, 'utf-8');
@@ -910,8 +911,15 @@ async function mainLoop() {
             }
 
             if (toMarkOnly.length > 0 && !config.dryRun) {
-                for (const item of toMarkOnly.slice(0, 5)) {
+                const nowMark = Date.now();
+                const MARK_COOLDOWN_MS = 30 * 60 * 1000;
+                const eligibleMarkOnly = toMarkOnly.filter(item => {
+                    const lastTry = markOnlyCooldown.get(item.threadId) || 0;
+                    return (nowMark - lastTry) >= MARK_COOLDOWN_MS;
+                });
+                for (const item of eligibleMarkOnly.slice(0, 5)) {
                     if (!running || paused || !stats.connected) break;
+                    markOnlyCooldown.set(item.threadId, nowMark);
                     try {
                         const r = await markThreadReadOnly(item.threadId, item.lastMsgId);
                         if (r?.markedCount > 0) {
@@ -920,6 +928,11 @@ async function mainLoop() {
                             await sleep(500);
                         }
                     } catch (_) {}
+                }
+                if (markOnlyCooldown.size > 2000) {
+                    for (const [k, ts] of markOnlyCooldown) {
+                        if (nowMark - ts >= MARK_COOLDOWN_MS) markOnlyCooldown.delete(k);
+                    }
                 }
             }
 

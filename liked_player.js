@@ -1611,7 +1611,9 @@ async function checkPlayback() {
         // Always keep console UI title & timer 100% synced with Rave's real player!
         if (info) {
             if (info.metaTitle && videoConfirmedStarted) {
+                const titleWasUrl = !item.title || item.title === item.url;
                 item.title = info.metaTitle;
+                if (titleWasUrl) savePlaybackProgress(currentIndex);
             }
             const parsedMetaDur = parseIsoDuration(info.metaDur);
             if (info.source === 'video' && info.duration > 5) {
@@ -1663,23 +1665,33 @@ async function checkPlayback() {
             // Seamless native handoff check: did Rave switch to our pre-voted next video?
             if (confirmedMeshVideoUrl && info.meshVideoUrl && info.meshVideoUrl !== 'UNKNOWN' && info.meshVideoUrl !== confirmedMeshVideoUrl) {
                 if (preVotedIndex !== null) {
-                    currentIndex = preVotedIndex;
-                    preVotedIndex = null;
-                    preVoteAttempted = false;
-                    startedAt = now;
-                    lastSwitchAt = now;
-                    lastProgressTime = -1;
-                    lastProgressAt = now;
-                    lastNudgeAt = 0;
-                    maxObservedTime = 0;
-                    prevMeshVideoUrl = confirmedMeshVideoUrl;
-                    confirmedMeshVideoUrl = info.meshVideoUrl;
-                    videoConfirmedStarted = true;
-                    const newItem = playlist[currentIndex];
-                    if (info.metaTitle && newItem) newItem.title = info.metaTitle;
-                    savePlaybackProgress(currentIndex);
-                    log(`[▶ Автопереход] #${currentIndex + 1}/${playlist.length}: ${(newItem?.title || '').slice(0, 46)}`);
-                    return;
+                    const nextIdx = preVotedIndex;
+                    const newItem = playlist[nextIdx];
+                    const matchesNext = !info.metaWebUrl || !newItem?.url || (
+                        info.metaWebUrl === newItem.url ||
+                        (newItem.url.includes('viewkey=') && info.metaWebUrl.includes(newItem.url.split('viewkey=')[1].split('&')[0])) ||
+                        (newItem.url.includes('v=') && info.metaWebUrl.includes(newItem.url.split('v=')[1].split('&')[0]))
+                    );
+                    if (matchesNext) {
+                        currentIndex = nextIdx;
+                        preVotedIndex = null;
+                        preVoteAttempted = false;
+                        startedAt = now;
+                        lastSwitchAt = now;
+                        lastProgressTime = -1;
+                        lastProgressAt = now;
+                        lastNudgeAt = 0;
+                        maxObservedTime = 0;
+                        prevMeshVideoUrl = confirmedMeshVideoUrl;
+                        confirmedMeshVideoUrl = info.meshVideoUrl;
+                        videoConfirmedStarted = true;
+                        // Clear stale 'ended' event flag from previous video so Trigger 1 cannot false-fire!
+                        evalInApp('window.__ravePlayerEndedAt = 0; window.__ravePlayerEndedUrl = null;', 2000).catch(() => {});
+                        if (info.metaTitle && newItem) newItem.title = info.metaTitle;
+                        savePlaybackProgress(currentIndex);
+                        log(`[▶ Автопереход] #${currentIndex + 1}/${playlist.length}: ${(newItem?.title || '').slice(0, 46)}`);
+                        return;
+                    }
                 }
                 log('Rave переключил видео (конец трека) -> включаю следующее из списка...');
                 await playItemAt(currentIndex + 1);
