@@ -35,7 +35,7 @@ A zero-dependency toolkit for **Rave Desktop** on Windows / Набор инст�
 
 ### 2. Rave Universal Auto-Player (`Rave_LikedPlayer.bat`)
 - **Rave Liked List OR Any Custom Playlist:** Plays either all your liked videos directly from your Rave account (up to 500+ items) **or** any custom playlist (`playlist.txt` or pasted directly via `l`) — supports YouTube, VK, Rutube, 18+ sites, and any URL supported by Rave, with automatic playlist URL expansion!
-- **Endless Loop & Public Room:** Automatically starts a room, switches privacy to **PUBLIC** so anyone can join, and plays each video to the end before switching to the next.
+- **Endless Loop, Auto-Resume & Public Room:** Automatically starts a room, switches privacy to **PUBLIC** (with `LEADER` mode so guests can't hijack the queue), plays each video to the end before transitioning seamlessly, and saves your last video position in `player_state.json` so after closing the app or rebooting your PC it resumes right where you left off!
 - **Room Chat Bot (Mentions + Optional Timer/Welcome):** Replies in the room chat when someone tags you, replies to your message, or uses configured keywords (plus optional periodic messages and new-user welcome).
 - **Runs Simultaneously:** Uses the same local CDP port (`9229`) as `auto_reply.js`, so both tools can run at the same time in one Rave window.
 
@@ -43,6 +43,7 @@ A zero-dependency toolkit for **Rave Desktop** on Windows / Набор инст�
 | Key | Action |
 |---|---|
 | `n` / `b` | Next / Previous video |
+| `1..N` / `0` | Jump directly to video `#N` (`0` restarts from `#1`) |
 | `l` | Paste a playlist or video URL (YouTube, VK, 18+, etc.) directly in console |
 | `v` | Switch source: Rave Liked ⇄ Custom `playlist.txt` |
 | `m` | Send a room chat message immediately |
@@ -72,7 +73,7 @@ All scripts are 100% open-source plain JavaScript / Batch:
 | `Rave_LikedPlayer.bat` | `95776816fcbe284d702a596038ee76af4de194b17342e581b780115a04ed1e0e` | [Check on VirusTotal](https://www.virustotal.com/gui/file/95776816fcbe284d702a596038ee76af4de194b17342e581b780115a04ed1e0e) |
 | `Rave_Start_All.bat` | `b16609f54b2c74079f0832035d05c5ec1db3012a10b247cf5a1086f22d477287` | [Check on VirusTotal](https://www.virustotal.com/gui/file/b16609f54b2c74079f0832035d05c5ec1db3012a10b247cf5a1086f22d477287) |
 | `auto_reply.js` | `58518f070f3db2c3e66915e4743fd6303bf1d3fd85ddd0eb1d20b20ed5a3ca2b` | [Check on VirusTotal](https://www.virustotal.com/gui/file/58518f070f3db2c3e66915e4743fd6303bf1d3fd85ddd0eb1d20b20ed5a3ca2b) |
-| `liked_player.js` | `34a6ffb68a1a3e77b9b4096ddfd88d16c433ea54246aa48b48416fc5ba2a8b29` | [Check on VirusTotal](https://www.virustotal.com/gui/file/34a6ffb68a1a3e77b9b4096ddfd88d16c433ea54246aa48b48416fc5ba2a8b29) |
+| `liked_player.js` | `9ed6cb8f6a2220216dddf7292d23fe003fc8721d5b7589b8ce1dcbe69b7b5eff` | [Check on VirusTotal](https://www.virustotal.com/gui/file/9ed6cb8f6a2220216dddf7292d23fe003fc8721d5b7589b8ce1dcbe69b7b5eff) |
 
 ---
 
@@ -97,7 +98,7 @@ All scripts are 100% open-source plain JavaScript / Batch:
 
 ### 2. Универсальный автопроигрыватель (`Rave_LikedPlayer.bat`)
 - **Лайкнутые Rave ИЛИ любой плейлист:** Крутит по кругу либо все твои лайкнутые из Rave (до 500+ видео), **либо** твой плейлист (`playlist.txt` или ссылку прямо в консоль по клавише `l`) — поддерживает YouTube, VK, Rutube, 18+ сайты и любые ссылки, которые открывает Rave (умеет сам разворачивать ссылки на плейлисты!).
-- **Бесконечный повтор + Публичная комната:** Сам создаёт комнату, переводит её в режим **PUBLIC** (чтобы могли заходить другие) и доигрывает каждое видео до конца.
+- **Бесконечный повтор, автосохранение позиции и Публичная комната:** Сам создаёт комнату, переводит её в режим **PUBLIC + LEADER** (заходить могут все, но плейлист не перебивают), бесшовно переключает ролики и сохраняет текущее видео в `player_state.json` — после закрытия программы или выключения ПК продолжит с того же места!
 - **Чат-бот комнаты (ответ на обращения + опционально таймер/приветствие):** Отвечает в чате комнаты, когда тебя тегают, отвечают на твоё сообщение или пишут ключевые слова (плюс при желании можно включить таймер и приветствие).
 - **Совместная работа:** Подключается к тому же порту `9229`, что и автоответчик — можно запускать оба скрипта одновременно.
 
@@ -105,6 +106,7 @@ All scripts are 100% open-source plain JavaScript / Batch:
 | Клавиша | Действие |
 |---|---|
 | `n` / `b` | Следующее / Предыдущее видео |
+| `1..N` / `0` | Перейти сразу к видео `#N` (`0` — начать с `#1`) |
 | `l` | Вставить ссылку на плейлист или видео прямо в консоль (любой сайт) |
 | `v` | Переключить источник: Лайкнутые Rave ⇄ Свой `playlist.txt` |
 | `m` | Отправить сообщение в чат комнаты прямо сейчас |
@@ -131,7 +133,7 @@ All scripts are 100% open-source plain JavaScript / Batch:
 | `Rave_LikedPlayer.bat` | `95776816fcbe284d702a596038ee76af4de194b17342e581b780115a04ed1e0e` | [Проверить на VirusTotal](https://www.virustotal.com/gui/file/95776816fcbe284d702a596038ee76af4de194b17342e581b780115a04ed1e0e) |
 | `Rave_Start_All.bat` | `b16609f54b2c74079f0832035d05c5ec1db3012a10b247cf5a1086f22d477287` | [Проверить на VirusTotal](https://www.virustotal.com/gui/file/b16609f54b2c74079f0832035d05c5ec1db3012a10b247cf5a1086f22d477287) |
 | `auto_reply.js` | `58518f070f3db2c3e66915e4743fd6303bf1d3fd85ddd0eb1d20b20ed5a3ca2b` | [Проверить на VirusTotal](https://www.virustotal.com/gui/file/58518f070f3db2c3e66915e4743fd6303bf1d3fd85ddd0eb1d20b20ed5a3ca2b) |
-| `liked_player.js` | `34a6ffb68a1a3e77b9b4096ddfd88d16c433ea54246aa48b48416fc5ba2a8b29` | [Проверить на VirusTotal](https://www.virustotal.com/gui/file/34a6ffb68a1a3e77b9b4096ddfd88d16c433ea54246aa48b48416fc5ba2a8b29) |
+| `liked_player.js` | `9ed6cb8f6a2220216dddf7292d23fe003fc8721d5b7589b8ce1dcbe69b7b5eff` | [Проверить на VirusTotal](https://www.virustotal.com/gui/file/9ed6cb8f6a2220216dddf7292d23fe003fc8721d5b7589b8ce1dcbe69b7b5eff) |
 
 ---
 

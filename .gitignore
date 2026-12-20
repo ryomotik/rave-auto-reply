@@ -3,6 +3,7 @@ replied_state.json
 auto_reply.log
 player.log
 playlist_cache.json
+player_state.json
 node_modules/
 .DS_Store
 Thumbs.db

@@ -120,6 +120,63 @@ function getPlaylistPath() {
     return path.isAbsolute(f) ? f : path.join(APP_DIR, f);
 }
 
+const PLAYER_STATE_PATH = path.join(APP_DIR, 'player_state.json');
+
+function getActiveSourceKey() {
+    if (config.source !== 'playlist') return 'liked';
+    try {
+        const p = getPlaylistPath();
+        if (fs.existsSync(p)) {
+            const urls = fs.readFileSync(p, 'utf-8')
+                .split(/\r?\n/)
+                .map(l => l.trim())
+                .filter(l => l && !l.startsWith('#') && !l.startsWith('//'))
+                .map(l => l.split(/\s+/)[0]);
+            if (urls.length > 0) return 'playlist:' + urls.join('|');
+        }
+    } catch (_) {}
+    return 'playlist:default';
+}
+
+function savePlaybackProgress(idx) {
+    if (cliDryRun || !Array.isArray(playlist) || idx < 0 || idx >= playlist.length) return;
+    try {
+        const item = playlist[idx];
+        if (!item) return;
+        let db = {};
+        if (fs.existsSync(PLAYER_STATE_PATH)) {
+            try { db = JSON.parse(fs.readFileSync(PLAYER_STATE_PATH, 'utf-8')) || {}; } catch (_) {}
+        }
+        db[getActiveSourceKey()] = {
+            index: idx,
+            url: item.url,
+            title: item.title || item.url,
+            total: playlist.length,
+            updatedAt: Date.now()
+        };
+        fs.writeFileSync(PLAYER_STATE_PATH, JSON.stringify(db, null, 2), 'utf-8');
+    } catch (_) {}
+}
+
+function getSavedResumeIndex() {
+    if (!Array.isArray(playlist) || playlist.length === 0) return { index: 0, resumed: false };
+    try {
+        if (!fs.existsSync(PLAYER_STATE_PATH)) return { index: 0, resumed: false };
+        const db = JSON.parse(fs.readFileSync(PLAYER_STATE_PATH, 'utf-8'));
+        const entry = db?.[getActiveSourceKey()];
+        if (!entry) return { index: 0, resumed: false };
+        if (entry.url) {
+            const exact = playlist.findIndex(v => v.url === entry.url);
+            if (exact !== -1) return { index: exact, resumed: exact > 0 };
+        }
+        if (typeof entry.index === 'number' && entry.index >= 0) {
+            const clamped = Math.min(entry.index, playlist.length - 1);
+            return { index: clamped, resumed: clamped > 0 };
+        }
+    } catch (_) {}
+    return { index: 0, resumed: false };
+}
+
 function ensurePlaylistFile() {
     const p = getPlaylistPath();
     if (!fs.existsSync(p)) {
@@ -905,6 +962,7 @@ async function _playItemAtImpl(index, opts = {}) {
     maxObservedTime = 0;
     state.currentTime = 0;
     state.duration = item.durationSec || 0;
+    savePlaybackProgress(currentIndex);
 
     if (cliDryRun) {
         log(`[ТЕСТ] Включил бы #${currentIndex + 1}: ${item.title.slice(0, 45)}`);
@@ -1619,6 +1677,7 @@ async function checkPlayback() {
                     videoConfirmedStarted = true;
                     const newItem = playlist[currentIndex];
                     if (info.metaTitle && newItem) newItem.title = info.metaTitle;
+                    savePlaybackProgress(currentIndex);
                     log(`[▶ Автопереход] #${currentIndex + 1}/${playlist.length}: ${(newItem?.title || '').slice(0, 46)}`);
                     return;
                 }
@@ -1761,7 +1820,7 @@ function renderUI() {
     console.log('\x1b[90m──────────────────────────────────────────────────────────────────────────────\x1b[0m');
     for (const l of state.logs) console.log('   ' + l);
     console.log('\x1b[90m──────────────────────────────────────────────────────────────────────────────\x1b[0m');
-    console.log('  \x1b[32mn\x1b[0m след | \x1b[32mb\x1b[0m пред | \x1b[32ml\x1b[0m кинуть плейлист | \x1b[32mv\x1b[0m лайки/плейлист | \x1b[32ms\x1b[0m shuffle | \x1b[32mm\x1b[0m чат | \x1b[32mp\x1b[0m пауза | \x1b[32mr\x1b[0m reload | \x1b[32mq\x1b[0m выход');
+    console.log('  \x1b[32mn\x1b[0m след | \x1b[32mb\x1b[0m пред | \x1b[32m1..N\x1b[0m номер (\x1b[32m0\x1b[0m с #1) | \x1b[32ml\x1b[0m плейлист | \x1b[32mv\x1b[0m лайки/пл. | \x1b[32ms\x1b[0m shuffle | \x1b[32mm\x1b[0m чат | \x1b[32mp\x1b[0m пауза | \x1b[32mr\x1b[0m reload | \x1b[32mq\x1b[0m выход');
     process.stdout.write('\x1b[33m> \x1b[0m');
 }
 
@@ -1779,6 +1838,11 @@ function setupConsole() {
             await playItemAt(currentIndex + 1);
         } else if (cmd === 'b' || cmd === 'и') {
             await playItemAt(currentIndex - 1);
+        } else if (/^\d+$/.test(cmd)) {
+            const num = parseInt(cmd, 10);
+            const targetIdx = num <= 1 ? 0 : Math.min(num - 1, Math.max(0, playlist.length - 1));
+            log(`Переход к видео #${targetIdx + 1}/${playlist.length}...`);
+            await playItemAt(targetIdx);
         } else if (cmd === 'p' || cmd === 'з') {
             paused = !paused;
             log(paused ? 'Пауза автопереключения.' : 'Автопереключение возобновлено.');
@@ -1793,7 +1857,11 @@ function setupConsole() {
             currentIndex = -1;
             try {
                 await loadActiveSource();
-                if (playlist.length > 0) await playItemAt(0);
+                if (playlist.length > 0) {
+                    const saved = getSavedResumeIndex();
+                    if (saved.resumed) log(`Продолжаю с сохранённого видео #${saved.index + 1}/${playlist.length}`);
+                    await playItemAt(saved.index);
+                }
             } catch (e) {
                 log('Ошибка смены источника: ' + e.message);
             }
@@ -1848,10 +1916,13 @@ async function main() {
                 await loadActiveSource();
 
                 if (cliOnce) {
+                    const saved = getSavedResumeIndex();
                     console.log(JSON.stringify({
                         ok: true,
                         source: config.source,
                         totalLoaded: playlist.length,
+                        resumeAt: saved.index + 1,
+                        resumed: saved.resumed,
                         meshId: state.meshId,
                         first3: playlist.slice(0, 3).map(v => ({ title: v.title, duration: formatTime(v.durationSec), provider: v.provider }))
                     }, null, 2));
@@ -1859,7 +1930,9 @@ async function main() {
                 }
 
                 if (currentIndex === -1 && playlist.length > 0) {
-                    await playItemAt(0);
+                    const saved = getSavedResumeIndex();
+                    if (saved.resumed) log(`Продолжаю с сохранённого видео #${saved.index + 1}/${playlist.length}`);
+                    await playItemAt(saved.index);
                 }
                 renderUI();
             }
