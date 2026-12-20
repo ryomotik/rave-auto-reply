@@ -51,7 +51,7 @@ echo [2/4] Checking Rave on debug port 9229...
 node -e "fetch('http://127.0.0.1:9229/json',{signal:AbortSignal.timeout(1500)}).then(r=>r.json()).then(a=>process.exit(a.some(t=>t.url&&t.url.includes('app.html'))&&a.some(t=>t.url&&t.url.includes('dm-window.html'))?0:1)).catch(()=>process.exit(1))"
 if not errorlevel 1 goto :rave_ready
 
-powershell -NoProfile -Command "$p = Get-CimInstance Win32_Process -Filter \"Name='Rave.exe'\" | Where-Object { $_.CommandLine -like '*--remote-debugging-port=9229*' }; if ($p) { exit 0 } else { exit 1 }"
+powershell -NoProfile -Command "$p = Get-CimInstance Win32_Process | Where-Object { $_.Name -eq 'Rave.exe' -and $_.CommandLine -like '*--remote-debugging-port=9229*' }; if ($p) { exit 0 } else { exit 1 }"
 if not errorlevel 1 (
     echo Rave is already starting with debug port 9229, waiting...
     goto :wait_start
